@@ -1,6 +1,6 @@
 # Local Podman Test Databases & Load Simulator
 
-Run isolated, loopback-only **PostgreSQL 17** and **SQL Server 2022** containers with Podman and generate realistic workload telemetry to test `db-vitals` end to end.
+Run isolated, loopback-only **PostgreSQL 19** and **SQL Server 2022** containers with Podman and generate realistic workload telemetry to test `db-vitals` end to end.
 
 > **Security note:** Every credential below is a throwaway loopback-only dev password. Never expose these ports beyond `127.0.0.1` or reuse these passwords outside local testing.
 
@@ -10,7 +10,7 @@ Run isolated, loopback-only **PostgreSQL 17** and **SQL Server 2022** containers
 
 ### Option A: `podman run` (Direct, No Compose Needed)
 
-#### PostgreSQL 17 (with `pg_stat_statements`)
+#### PostgreSQL 19 (with `pg_stat_statements`)
 ```bash
 podman run -d --name dbvitals-pg \
   -p 127.0.0.1:15432:5432 \
@@ -18,7 +18,7 @@ podman run -d --name dbvitals-pg \
   -e POSTGRES_USER=postgres \
   -e POSTGRES_PASSWORD=dev_only_postgres_pass \
   -v "$(pwd)/dev/init-postgres.sql:/docker-entrypoint-initdb.d/01-init.sql:ro,Z" \
-  docker.io/library/postgres:17-alpine \
+  docker.io/library/postgres:19-alpine \
   postgres -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all
 
 # Wait until ready

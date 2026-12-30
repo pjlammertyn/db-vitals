@@ -25,9 +25,9 @@ All other subsystems (HTTP server, TLS/mTLS, AES-256-GCM, HMAC-SHA256, SMTP, XML
 | Package | Version Range | Kind | Purpose |
 | --- | --- | --- | --- |
 | `lit` | `^3.2.1` | runtime | Light DOM Web Components with auto-escaped tagged template literals (XSS defense). |
-| `@lit-labs/signals` | `^0.1.3` | runtime | Fine-grained reactive state management across all 10 workspaces and playback. |
-| `vite` | `^6.2.0` | dev | Bundles ES modules into static assets (`web/dist/`). |
-| `typescript` | `^5.7.3` | dev | Strict static type checking (`tsc --noEmit`). |
+| `@lit-labs/signals` | `^0.3.0` | runtime | Fine-grained reactive state management across all 10 workspaces and playback. |
+| `vite` | `^8.4.6` | dev | Bundles ES modules into static assets (`web/dist/`). |
+| `typescript` | `^7.1.2` | dev | Strict static type checking (`tsc --noEmit`). |
 
 ---
 

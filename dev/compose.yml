@@ -10,7 +10,7 @@
 
 services:
   postgres:
-    image: docker.io/library/postgres:17-alpine
+    image: docker.io/library/postgres:19-alpine
     command:
       - "postgres"
       - "-c"
