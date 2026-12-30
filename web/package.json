@@ -10,7 +10,7 @@
     "test:e2e": "node scripts/check-xss.mjs"
   },
   "dependencies": {
-    "@lit-labs/signals": "^0.1.3",
+    "@lit-labs/signals": "^0.3.0",
     "lit": "^3.2.1"
   },
   "devDependencies": {
