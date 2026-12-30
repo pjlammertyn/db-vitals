@@ -35,17 +35,17 @@ openssl rand -base64 32 | podman secret create db_vitals_auth_token -
 openssl rand -base64 32 | podman secret create db_vitals_data_key -
 ```
 
-Prepare `/etc/db-vitals/` (`Caddyfile`, `bootstrap.json`, TLS certs in `/etc/db-vitals/tls/`), copy the Quadlet files, and start:
+Prepare `/etc/db-vitals/` (`nginx.conf`, `bootstrap.json`, TLS certs in `/etc/db-vitals/tls/`), copy the Quadlet files, and start:
 
 ```bash
 sudo cp deploy/quadlet/*.network deploy/quadlet/*.volume deploy/quadlet/*.container /etc/containers/systemd/
-sudo cp deploy/quadlet/Caddyfile /etc/db-vitals/Caddyfile
+sudo cp deploy/quadlet/nginx.conf /etc/db-vitals/nginx.conf
 sudo cp deploy/systemd/bootstrap.json.example /etc/db-vitals/bootstrap.json
 sudo systemctl daemon-reload
 sudo systemctl start db-vitals-server.service db-vitals-web.service
 ```
 
-Update `connect-src` in `/etc/db-vitals/Caddyfile` and `--allowed-origin` in `db-vitals-server.container` to match your exact frontend origin.
+Update `connect-src` in `/etc/db-vitals/nginx.conf` and `--allowed-origin` in `db-vitals-server.container` to match your exact frontend origin. (For bare-metal/systemd deployments using Caddy, see `deploy/quadlet/Caddyfile`.)
 
 ## 3. Linux Systemd (`deploy/systemd/`)
 
@@ -93,4 +93,4 @@ Build `db-vitals-server.exe` (pure Go, `CGO_ENABLED=0`), copy it to `C:\Program 
 
 Store secret files inside `C:\ProgramData\DBVitals\secrets` (restricted to `SYSTEM`, `Administrators`, and `NT SERVICE\DBVitalsServer`), configure machine or service environment variables (`DB_VITALS_AUTH_TOKEN_FILE`, `DB_VITALS_DATA_KEY_FILE`, target `*_DSN_FILE`), then start with `Start-Service DBVitalsServer`.
 
-> For local loopback-only PostgreSQL 17 & SQL Server 2022 test containers and `db-vitals-loadsim`, see [`dev/README.md`](../dev/README.md).
+> For local loopback-only PostgreSQL 19 & SQL Server 2022 test containers and `db-vitals-loadsim`, see [`dev/README.md`](../dev/README.md).

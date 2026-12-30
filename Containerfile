@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 # Multi-stage hardened OCI Containerfile for db-vitals.
-# Targets: server (pure-Go CGO_ENABLED=0 distroless nonroot), web (static Caddy SPA)
+# Targets: server (pure-Go CGO_ENABLED=0 distroless nonroot), web (distroless nonroot Nginx static SPA)
 # Build:
 #   podman build --target server -t ghcr.io/org/db-vitals-server:latest -f Containerfile .
 #   podman build --target web    -t ghcr.io/org/db-vitals-web:latest    -f Containerfile .
@@ -26,9 +26,8 @@ RUN npm ci --ignore-scripts
 COPY web/ ./
 RUN npm run check && npm run build
 
-FROM docker.io/library/caddy:2-alpine AS web
-COPY deploy/quadlet/Caddyfile /etc/caddy/Caddyfile
+FROM cgr.dev/chainguard/nginx:latest AS web
+USER 65532:65532
+COPY deploy/quadlet/nginx.conf /etc/nginx/nginx.conf
 COPY --from=web-builder /src/web/dist /srv
-USER 1000:1000
 EXPOSE 8443
-CMD ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]

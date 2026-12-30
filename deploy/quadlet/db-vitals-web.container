@@ -10,7 +10,7 @@ Image=ghcr.io/org/db-vitals-web:latest
 ContainerName=db-vitals-web
 Network=db-vitals.network
 PublishPort=8443:8443
-Volume=/etc/db-vitals/Caddyfile:/etc/caddy/Caddyfile:ro,Z
+Volume=/etc/db-vitals/nginx.conf:/etc/nginx/nginx.conf:ro,Z
 ReadOnly=true
 Tmpfs=/tmp:rw,noexec,nosuid,size=16m
 DropCapability=ALL
