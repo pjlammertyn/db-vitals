@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MPL-2.0
+[Network]
+NetworkName=db-vitals
+Driver=bridge
+Internal=false

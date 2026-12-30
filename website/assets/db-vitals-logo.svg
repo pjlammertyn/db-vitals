@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" role="img" aria-label="db-vitals logo">
+  <defs>
+    <linearGradient id="dbv-grad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="55%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="dbv-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#132235"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#dbv-bg)" stroke="url(#dbv-grad)" stroke-width="2"/>
+  <ellipse cx="32" cy="18" rx="17" ry="6.5" stroke="url(#dbv-grad)" stroke-width="2.5"/>
+  <path d="M15 18v28c0 3.6 7.6 6.5 17 6.5s17-2.9 17-6.5V18" stroke="url(#dbv-grad)" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M15 31c0 3.6 7.6 6.5 17 6.5s17-2.9 17-6.5" stroke="url(#dbv-grad)" stroke-width="1.8" stroke-opacity="0.45"/>
+  <path d="M10 34h12l4-8 5 16 4-11 3 3h16" stroke="#34d399" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MPL-2.0
+# Static SPA server for db-vitals-web with security headers matching docs/api-and-security.md.
+# Update connect-src and reverse_proxy upstream for your deployment origin.
+
+:8443 {
+    root * /srv
+    encode gzip
+
+    header {
+        Content-Security-Policy "default-src 'self'; connect-src 'self' https://api.db-vitals.example.com:8080; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none';"
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        Cross-Origin-Opener-Policy "same-origin"
+        Cross-Origin-Resource-Policy "same-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    }
+
+    # Optional same-origin API proxy (uncomment when routing /api/v1/* through Caddy):
+    # handle /api/* {
+    #     reverse_proxy https://db-vitals-server:8080
+    # }
+
+    handle {
+        try_files {path} /index.html
+        file_server
+    }
+}

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MPL-2.0
+[Volume]
+VolumeName=db-vitals-data
+Label=app=db-vitals
+Label=component=server-data

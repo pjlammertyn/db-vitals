@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=db-vitals Static Web Dashboard (Podman Quadlet)
+Documentation=https://github.com/org/db-vitals
+After=db-vitals-server.service
+Requires=db-vitals-server.service
+
+[Container]
+Image=ghcr.io/org/db-vitals-web:latest
+ContainerName=db-vitals-web
+Network=db-vitals.network
+PublishPort=8443:8443
+Volume=/etc/db-vitals/Caddyfile:/etc/caddy/Caddyfile:ro,Z
+ReadOnly=true
+Tmpfs=/tmp:rw,noexec,nosuid,size=16m
+DropCapability=ALL
+NoNewPrivileges=true
+AutoUpdate=registry
+
+[Service]
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target default.target

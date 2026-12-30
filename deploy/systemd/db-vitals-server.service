@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=db-vitals Read-Only Database Performance Monitor Server
+Documentation=https://github.com/org/db-vitals
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=db-vitals
+Group=db-vitals
+EnvironmentFile=/etc/db-vitals/server.env
+# Default loopback bind. For remote HTTPS access, replace ExecStart with:
+# ExecStart=/usr/local/bin/db-vitals-server --addr=0.0.0.0:8080 --allow-remote --tls-cert=/etc/db-vitals/tls/server.crt --tls-key=/etc/db-vitals/tls/server.key --allowed-origin=https://db-vitals.example.com --data-dir=/var/lib/db-vitals --data-key-env=DB_VITALS_DATA_KEY --config-file=/etc/db-vitals/bootstrap.json
+ExecStart=/usr/local/bin/db-vitals-server --addr=127.0.0.1:8080 --data-dir=/var/lib/db-vitals --data-key-env=DB_VITALS_DATA_KEY --config-file=/etc/db-vitals/bootstrap.json
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=65536
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=yes
+StateDirectory=db-vitals
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/db-vitals
+ReadOnlyPaths=/etc/db-vitals
+
+[Install]
+WantedBy=multi-user.target

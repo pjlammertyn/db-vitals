@@ -1,0 +1,185 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "dev: prepare data dir",
+      "type": "shell",
+      "command": "mkdir -p .devdata && chmod 700 .devdata",
+      "windows": {
+        "command": "$ErrorActionPreference = 'Stop'; $dir = (New-Item -ItemType Directory -Force -Path .devdata).FullName; $acl = New-Object System.Security.AccessControl.DirectorySecurity; $acl.SetAccessRuleProtection($true, $false); $allow = @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544'); foreach ($s in $allow) { $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(([System.Security.Principal.SecurityIdentifier]$s), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))) }; [System.IO.Directory]::SetAccessControl($dir, $acl); $bad = [System.IO.Directory]::GetAccessControl($dir, 'Access').GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $allow -notcontains $_.IdentityReference.Value }; if ($bad) { throw ('Disallowed ACL SIDs remain on .devdata: ' + (($bad | ForEach-Object { $_.IdentityReference.Value }) -join ', ')) }",
+        "options": {
+          "shell": {
+            "executable": "powershell.exe",
+            "args": ["-NoProfile", "-Command"]
+          }
+        }
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "varlock: resolve .env",
+      "type": "shell",
+      "command": "umask 077 && tmp=\".env.$$.tmp\" && varlock load --format env --compact > \"$tmp\" && mv -f \"$tmp\" .env",
+      "windows": {
+        "command": "$out = varlock load --format env --compact; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $tmp = Join-Path $PWD ('.env.' + $PID + '.tmp'); $dst = Join-Path $PWD '.env'; [System.IO.File]::WriteAllLines($tmp, $out, (New-Object System.Text.UTF8Encoding $false)); $acl = New-Object System.Security.AccessControl.FileSecurity; $acl.SetAccessRuleProtection($true, $false); $sids = @([System.Security.Principal.WindowsIdentity]::GetCurrent().User, [System.Security.Principal.SecurityIdentifier]'S-1-5-18', [System.Security.Principal.SecurityIdentifier]'S-1-5-32-544'); foreach ($s in $sids) { $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($s, 'FullControl', 'None', 'None', 'Allow'))) }; [System.IO.File]::SetAccessControl($tmp, $acl); Move-Item -Force -Path $tmp -Destination $dst",
+        "options": {
+          "shell": {
+            "executable": "powershell.exe",
+            "args": ["-NoProfile", "-Command"]
+          }
+        }
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "varlock: check",
+      "type": "shell",
+      "command": "varlock load",
+      "problemMatcher": []
+    },
+    {
+      "label": "varlock: encrypt local",
+      "type": "shell",
+      "command": "varlock encrypt --file .env.local",
+      "problemMatcher": []
+    },
+    {
+      "label": "varlock: clean .env",
+      "type": "shell",
+      "command": "rm -f .env",
+      "windows": {
+        "command": "Remove-Item -Force -ErrorAction SilentlyContinue .env",
+        "options": {
+          "shell": {
+            "executable": "powershell.exe",
+            "args": ["-NoProfile", "-Command"]
+          }
+        }
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "dev: prepare server",
+      "dependsOn": ["dev: prepare data dir", "varlock: resolve .env"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      "label": "web: install",
+      "type": "shell",
+      "command": "npm --prefix web ci --ignore-scripts",
+      "problemMatcher": []
+    },
+    {
+      "label": "web: build",
+      "type": "shell",
+      "command": "npm --prefix web run build",
+      "problemMatcher": []
+    },
+    {
+      "label": "web: check",
+      "type": "shell",
+      "command": "npm --prefix web run check",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "web: dev",
+      "type": "shell",
+      "command": "npm --prefix web run dev -- --host 127.0.0.1 --port 5173",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "db-vitals-web",
+        "pattern": {
+          "regexp": "^$"
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^.*$",
+          "endsPattern": "http://127\\.0\\.0\\.1:5173"
+        }
+      }
+    },
+    {
+      "label": "web: e2e",
+      "type": "shell",
+      "command": "npm --prefix web run test:e2e",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "web: audit",
+      "type": "shell",
+      "command": "npm --prefix web audit --audit-level=high",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "go: build server",
+      "type": "shell",
+      "command": "mkdir -p dist && cd server && go build -mod=readonly -trimpath -tags purego -ldflags=\"-s -w\" -o ../dist/db-vitals-server ./cmd/server",
+      "windows": {
+        "command": "New-Item -ItemType Directory -Force -Path dist | Out-Null; Set-Location server; go build -mod=readonly -trimpath -tags purego -ldflags='-s -w' -o ../dist/db-vitals-server.exe ./cmd/server",
+        "options": {
+          "shell": {
+            "executable": "powershell.exe",
+            "args": ["-NoProfile", "-Command"]
+          },
+          "env": {
+            "CGO_ENABLED": "0"
+          }
+        }
+      },
+      "options": {
+        "env": {
+          "CGO_ENABLED": "0"
+        }
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": ["$go"]
+    },
+    {
+      "label": "go: test all",
+      "type": "shell",
+      "command": "cd server && go test -mod=readonly -tags purego -count=1 ./...",
+      "options": {
+        "env": {
+          "CGO_ENABLED": "0"
+        }
+      },
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": ["$go"]
+    },
+    {
+      "label": "go: test race",
+      "type": "shell",
+      "command": "cd server && go test -mod=readonly -tags purego -race ./...",
+      "group": "test",
+      "problemMatcher": ["$go"]
+    },
+    {
+      "label": "go: vet",
+      "type": "shell",
+      "command": "cd server && go vet -mod=readonly -tags purego ./...",
+      "options": {
+        "env": {
+          "CGO_ENABLED": "0"
+        }
+      },
+      "problemMatcher": ["$go"]
+    },
+    {
+      "label": "go: security check",
+      "type": "shell",
+      "command": "cd server && govulncheck ./... && gosec ./... && staticcheck ./...",
+      "group": "test",
+      "problemMatcher": ["$go"]
+    }
+  ]
+}

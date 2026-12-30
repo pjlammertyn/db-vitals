@@ -1,0 +1,20 @@
+{
+  "name": "db-vitals-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "check": "tsc --noEmit && node scripts/check-xss.mjs",
+    "test:e2e": "node scripts/check-xss.mjs"
+  },
+  "dependencies": {
+    "@lit-labs/signals": "^0.1.3",
+    "lit": "^3.2.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0"
+  }
+}

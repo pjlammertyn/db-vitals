@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: MPL-2.0
+# Local Dev/Test Interop Compose Stack for db-vitals
+# Start PostgreSQL only:
+#   podman compose -f dev/compose.yml up -d
+#   docker compose -f dev/compose.yml up -d
+# Include SQL Server:
+#   docker compose -f dev/compose.yml --profile mssql up -d
+#
+# All ports bind strictly to 127.0.0.1 and use throwaway loopback test credentials.
+
+services:
+  postgres:
+    image: docker.io/library/postgres:17-alpine
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_preload_libraries=pg_stat_statements"
+      - "-c"
+      - "pg_stat_statements.track=all"
+    environment:
+      POSTGRES_DB: "dbvitals_test"
+      POSTGRES_USER: "postgres"
+      POSTGRES_PASSWORD: "dev_only_postgres_pass"
+    volumes:
+      - ./init-postgres.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    ports:
+      - "127.0.0.1:15432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d dbvitals_test"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04
+    profiles: ["mssql"]
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Express"
+      MSSQL_SA_PASSWORD: "DevOnly!Pass123"
+    volumes:
+      - ./init-mssql.sql:/opt/db-vitals-init/init-mssql.sql:ro
+    ports:
+      - "127.0.0.1:11433:1433"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S 127.0.0.1 -U sa -P 'DevOnly!Pass123' -No -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15

@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <script>
+    try {
+      const s = localStorage.getItem("color-scheme");
+      if (s === "light" || s === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = s;
+      }
+    } catch {}
+  </script>
+  <title>db-vitals — Secure, Read-Only Database Monitor for SQL Server &amp; PostgreSQL</title>
+  <meta name="description" content="Zero-footprint, strictly read-only database performance monitoring and diagnostic console for SQL Server and PostgreSQL. Real-time architecture views, active session history, 90-day incident playback, automated health checks, and FinOps insights — built to be secure by default." />
+  <link rel="icon" href="assets/db-vitals-logo.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="#top">
+        <img src="assets/db-vitals-logo.svg" alt="" width="32" height="32" />
+        <span>db-vitals</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#screenshots">Screenshots</a>
+        <a href="#features">Features</a>
+        <a href="#security">Security</a>
+        <a href="#quickstart">Quick Start</a>
+        <a href="https://github.com/pjlammertyn/db-vitals/tree/main/docs">Docs</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="theme-toggle" class="theme-toggle" type="button">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+          </svg>
+          <span class="icon-sun sr-only">Switch to light theme</span>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+          <span class="icon-moon sr-only">Switch to dark theme</span>
+        </button>
+        <a class="btn btn-sm" href="https://github.com/pjlammertyn/db-vitals">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section id="top" class="hero">
+      <div class="container">
+        <span class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span> v1.0 · Open Source · Zero Target Footprint</span>
+        <h1>Deep Database Diagnostics. <span class="gradient-text">Safe by Design.</span></h1>
+        <p class="hero-sub">
+          A secure, strictly read-only performance monitor and diagnostic console for <strong>SQL Server</strong> and <strong>PostgreSQL</strong>.
+          Get live fleet health, interactive architecture overviews, 1-second active session tracking, 90-day incident playback, query and plan insights, automated health checks, FinOps cost visibility, and optional AI assistant support — without modifying your databases.
+        </p>
+
+        <div class="pill-row">
+          <span class="pill">SQL Server &amp; PostgreSQL</span>
+          <span class="pill">Strictly Read-Only</span>
+          <span class="pill">Zero Target Footprint</span>
+          <span class="pill">90-Day Incident Playback</span>
+          <span class="pill">Secure by Default</span>
+        </div>
+
+        <div class="hero-ctas">
+          <a class="btn btn-primary" href="#quickstart">Quick Start</a>
+          <a class="btn" href="#screenshots">Explore Screenshots</a>
+          <a class="btn" href="https://github.com/pjlammertyn/db-vitals">View Source</a>
+        </div>
+
+        <div class="hero-frame">
+          <div class="frame-chrome">
+            <span class="frame-dot r" aria-hidden="true"></span>
+            <span class="frame-dot y" aria-hidden="true"></span>
+            <span class="frame-dot g" aria-hidden="true"></span>
+            <span class="frame-url">db-vitals — Fleet Heat Map (demo telemetry)</span>
+          </div>
+          <button
+            class="shot-trigger"
+            type="button"
+            data-shot-index="0"
+            aria-label="Enlarge Fleet Heat Map screenshot"
+          >
+            <img
+              src="assets/screenshots/fleet.png"
+              alt="db-vitals Fleet Heat Map showing four monitored SQL Server and PostgreSQL targets with CPU, memory, blocking, and alarm summaries"
+              width="1440"
+              height="900"
+              fetchpriority="high"
+            />
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="metrics" aria-label="Key capabilities at a glance">
+      <div class="container metrics-grid">
+        <div class="metric-card">
+          <div class="metric-val">0</div>
+          <div class="metric-lbl">Agents or objects on targets</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-val">1s</div>
+          <div class="metric-lbl">Active session sampling</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-val">90d</div>
+          <div class="metric-lbl">Historical incident playback</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-val">10</div>
+          <div class="metric-lbl">Diagnostic workspaces</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-val">100%</div>
+          <div class="metric-lbl">Strictly read-only monitoring</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="screenshots" class="band">
+      <div class="container">
+        <div class="section-head">
+          <h2>Inside the Console</h2>
+          <p>Captured directly from the live <code>db-vitals</code> console backed by sample SQL Server &amp; PostgreSQL telemetry. Click any screen to inspect full size.</p>
+        </div>
+
+        <div class="gallery-grid">
+          <figure class="shot-card reveal">
+            <button class="shot-trigger" type="button" data-shot-index="0" aria-label="Open Fleet Heat Map in lightbox">
+              <img src="assets/screenshots/fleet.png" alt="Fleet Heat Map view showing ERP-SQL01, orders-pg17, billing-mi, and dwh-pg17 cards" width="1440" height="900" loading="lazy" />
+            </button>
+            <figcaption>
+              <div class="shot-title">Fleet Heat Map <span class="shot-tag">Fleet Overview</span></div>
+              <p class="shot-desc">Status cards across on-premises and cloud databases showing health, CPU, memory, blocking, and active alarms at a glance.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card reveal">
+            <button class="shot-trigger" type="button" data-shot-index="1" aria-label="Open 8-Panel Architecture Map in lightbox">
+              <img src="assets/screenshots/overview.png" alt="8-Panel Live Visual Architecture Overview for ERP-SQL01 with live metrics on each node" width="1440" height="900" loading="lazy" />
+            </button>
+            <figcaption>
+              <div class="shot-title">8-Panel Architecture Map <span class="shot-tag">Live Overview</span></div>
+              <p class="shot-desc">Interactive live overview of sessions, CPU, memory, blocking, background throughput, disk I/O, host resources, and high-availability services.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card reveal">
+            <button class="shot-trigger" type="button" data-shot-index="2" aria-label="Open Activity and ASH view in lightbox">
+              <img src="assets/screenshots/ash.png" alt="Activity and Active Session History explorer showing wait categories and session details" width="1440" height="900" loading="lazy" />
+            </button>
+            <figcaption>
+              <div class="shot-title">Activity &amp; ASH Explorer <span class="shot-tag">1s Activity</span></div>
+              <p class="shot-desc">Active Session History cross-filtered by wait category, wait event, database, login, application, host, and query.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card reveal">
+            <button class="shot-trigger" type="button" data-shot-index="3" aria-label="Open Waits and Perfmon view in lightbox">
+              <img src="assets/screenshots/waits.png" alt="Waits and Perfmon dashboard showing wait deltas, poison waits, and performance counters" width="1440" height="900" loading="lazy" />
+            </button>
+            <figcaption>
+              <div class="shot-title">Waits &amp; Perfmon <span class="shot-tag">Bottlenecks</span></div>
+              <p class="shot-desc">Wait-stat breakdown highlighting critical bottlenecks alongside SQL Server and PostgreSQL performance counters.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card reveal">
+            <button class="shot-trigger" type="button" data-shot-index="4" aria-label="Open Queries and Plans view in lightbox">
+              <img src="assets/screenshots/queries.png" alt="Queries and Plans workspace showing top statements and execution plan details" width="1440" height="900" loading="lazy" />
+            </button>
+            <figcaption>
+              <div class="shot-title">Queries, Plans &amp; Repro <span class="shot-tag">Plan Insights</span></div>
+              <p class="shot-desc">Top workload queries with regression detection, automated plan insights, side-by-side plan comparison, and safe reproduction scripts.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card reveal">
+            <button class="shot-trigger" type="button" data-shot-index="5" aria-label="Open Health Checks and FinOps view in lightbox">
+              <img src="assets/screenshots/health-finops.png" alt="Health Checks, Config Drift, and FinOps workspace showing 0-100 category scores and findings" width="1440" height="900" loading="lazy" />
+            </button>
+            <figcaption>
+              <div class="shot-title">Health Checks &amp; FinOps <span class="shot-tag">Audit &amp; Cost</span></div>
+              <p class="shot-desc">0–100 best-practices scorecards, configuration drift history, right-sizing guidance, query cost attribution, and unused index waste.</p>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="band">
+      <div class="container">
+        <div class="section-head">
+          <h2>Everything You Need to Diagnose Production Databases</h2>
+          <p>Real-time visibility and long-term trend analysis for SQL Server and PostgreSQL — with zero agents or footprint on your monitored servers.</p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="bento-card wide reveal">
+            <span class="card-kicker">Live Monitoring</span>
+            <h3>SQL Server &amp; PostgreSQL, On-Prem &amp; Cloud</h3>
+            <p>Captures active sessions, live health snapshots, waits, disk I/O, memory, TempDB, blocking, deadlocks, error logs, and daily configuration and index audits. Automatically adapts to on-premises servers, Azure SQL, AWS RDS, and Google Cloud SQL.</p>
+          </article>
+
+          <article class="bento-card reveal">
+            <span class="card-kicker">Historical Analysis</span>
+            <h3>90-Day Incident Playback</h3>
+            <p>Rewind any database to the exact moment an incident occurred and inspect synchronized sessions, waits, blocking chains, I/O, and alarms across 90 days of history.</p>
+          </article>
+
+          <article class="bento-card reveal">
+            <span class="card-kicker">Best Practices</span>
+            <h3>Automated Health Checks &amp; Drift</h3>
+            <p>Scores databases from 0 to 100 and tracks configuration drift across backups, data integrity, indexing, memory tuning, checkpoints, autovacuum, and operational hygiene.</p>
+          </article>
+
+          <article class="bento-card wide reveal">
+            <span class="card-kicker">Smart Alerting</span>
+            <h3>Dynamic Baselines, Blackouts &amp; Notifications</h3>
+            <p>Learns 14-day hourly workload patterns so alerts flag real anomalies instead of static noise. Schedule maintenance blackout windows in local timezones and deliver notifications via email, Slack, Teams, PagerDuty, or webhooks.</p>
+          </article>
+
+          <article class="bento-card reveal">
+            <span class="card-kicker">Query Intelligence</span>
+            <h3>Execution Plan Insights &amp; Comparison</h3>
+            <p>Spots slow queries, plan regressions, implicit conversions, disk spills, key lookups, and missing indexes — with side-by-side plan diffs and safe reproduction scripts.</p>
+          </article>
+
+          <article class="bento-card reveal">
+            <span class="card-kicker">Cost &amp; Capacity</span>
+            <h3>FinOps &amp; Right-Sizing Insights</h3>
+            <p>Measures actual workload against your database tier to surface over-provisioned instances, cost-heavy queries, and storage wasted by unused indexes.</p>
+          </article>
+
+          <article class="bento-card reveal">
+            <span class="card-kicker">AI Diagnostics</span>
+            <h3>Optional Read-Only AI Assistant Integration</h3>
+            <p>Opt in locally to let AI assistants investigate fleet health, slow queries, active alarms, and health checks safely without granting direct database access.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="security" class="band">
+      <div class="container">
+        <div class="section-head">
+          <h2>Built for Production Trust</h2>
+          <p>Designed from the start to monitor critical databases safely, without risking production stability or exposing sensitive data.</p>
+        </div>
+
+        <div class="sec-grid">
+          <div class="sec-card reveal">
+            <strong>Strictly Read-Only</strong>
+            <p>Never alters data, schemas, or server settings, and never terminates sessions or clears caches on monitored databases.</p>
+          </div>
+          <div class="sec-card reveal">
+            <strong>Zero Target Footprint</strong>
+            <p>Installs no agents, monitoring databases, stored procedures, triggers, or scheduled jobs on your database servers.</p>
+          </div>
+          <div class="sec-card reveal">
+            <strong>Sensitive Data Masked by Default</strong>
+            <p>Automatically removes sensitive values from captured queries, execution plans, deadlocks, and exports before anything is stored or displayed.</p>
+          </div>
+          <div class="sec-card reveal">
+            <strong>No Stored Passwords</strong>
+            <p>Database credentials and notification secrets are never written in plain text to configuration files, history, or logs.</p>
+          </div>
+          <div class="sec-card reveal">
+            <strong>Safe Defaults &amp; Access Control</strong>
+            <p>Protects connections and dashboards with strong authentication and encryption, refusing insecure remote configurations by default.</p>
+          </div>
+          <div class="sec-card reveal">
+            <strong>Complete Audit Trail</strong>
+            <p>Logs sign-ins, configuration changes, exports, and diagnostic lookups so teams always have a clear record for review and compliance.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart" class="band">
+      <div class="container">
+        <div class="section-head">
+          <h2>Quick Start</h2>
+          <p>Get up and running in minutes — run locally, deploy in a container, or explore with the built-in demo lab.</p>
+        </div>
+
+        <div class="qs-grid">
+          <div class="code-card reveal">
+            <div class="code-head">
+              <span>Run Standalone</span>
+              <button class="copy-btn" type="button" data-copy-target="cmd-binary">Copy</button>
+            </div>
+            <pre id="cmd-binary"><code>export DB_VITALS_TARGET_PG_DSN="postgres://readonly_user@db-host:5432/app"
+./db-vitals-server --data-dir=./data</code></pre>
+          </div>
+
+          <div class="code-card reveal">
+            <div class="code-head">
+              <span>Run with Containers</span>
+              <button class="copy-btn" type="button" data-copy-target="cmd-container">Copy</button>
+            </div>
+            <pre id="cmd-container"><code>podman run --rm -p 127.0.0.1:8080:8080 \
+  -e DB_VITALS_TARGET_PG_DSN \
+  -v dbvitals-data:/var/lib/db-vitals \
+  ghcr.io/pjlammertyn/db-vitals:latest</code></pre>
+          </div>
+
+          <div class="code-card reveal">
+            <div class="code-head">
+              <span>Try the Local Demo Lab</span>
+              <button class="copy-btn" type="button" data-copy-target="cmd-dev">Copy</button>
+            </div>
+            <pre id="cmd-dev"><code># Start local PostgreSQL &amp; SQL Server test databases
+podman compose -f dev/compose.yml up -d
+
+# Generate realistic workload traffic
+./db-vitals-loadsim --engine postgres</code></pre>
+          </div>
+        </div>
+        <p id="copy-status" class="sr-only" aria-live="polite"></p>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="lightbox" closedby="any" aria-labelledby="lightbox-title">
+    <div class="lightbox-head">
+      <h3 id="lightbox-title">Screenshot</h3>
+      <div class="lightbox-controls">
+        <button id="lb-prev" class="btn btn-sm" type="button" aria-label="Previous screenshot">Prev</button>
+        <button id="lb-next" class="btn btn-sm" type="button" aria-label="Next screenshot">Next</button>
+        <form method="dialog">
+          <button class="btn btn-sm" type="submit">Close</button>
+        </form>
+      </div>
+    </div>
+    <div class="lightbox-body">
+      <img id="lb-img" src="" alt="" width="1440" height="900" />
+      <p id="lb-caption" class="lightbox-caption"></p>
+    </div>
+  </dialog>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span><strong>db-vitals</strong> · Secure, read-only database monitoring · MPL-2.0 License</span>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="https://github.com/pjlammertyn/db-vitals">GitHub</a>
+        <a href="https://github.com/pjlammertyn/db-vitals/tree/main/docs">Documentation</a>
+        <a href="https://github.com/pjlammertyn/db-vitals/blob/main/docs/development.md">Getting Started</a>
+        <a href="https://github.com/pjlammertyn/db-vitals/blob/main/docs/api-and-security.md">Security Overview</a>
+        <a href="https://github.com/pjlammertyn/db-vitals/blob/main/docs/parity-matrix.md">Capabilities</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
