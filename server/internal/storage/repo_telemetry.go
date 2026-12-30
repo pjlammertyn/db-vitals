@@ -450,8 +450,42 @@ func (s *Store) ListConfigSnapshots(ctx context.Context, targetID, scope string,
 	if diffOnly {
 		q += ` AND prev_value IS NOT NULL AND prev_value <> config_value`
 	}
-	q += ` ORDER BY ts_ms DESC, scope, config_key LIMIT 500`
+	q += ` ORDER BY ts_ms DESC, id DESC, scope, config_key LIMIT 500`
 	rows, err := s.DB.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]ConfigSnapshot, 0)
+	for rows.Next() {
+		var c ConfigSnapshot
+		var prev sql.NullString
+		if err := rows.Scan(&c.ID, &c.TargetID, &c.TsMs, &c.Scope, &c.EntityName, &c.ConfigKey, &c.ConfigValue, &prev); err != nil {
+			return nil, err
+		}
+		if prev.Valid {
+			v := prev.String
+			c.PrevValue = &v
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// ListLatestConfigSnapshots returns the newest snapshot per (scope, entity_name, config_key)
+// ordered by ts_ms DESC, id DESC without historical drift evicting baseline keys.
+func (s *Store) ListLatestConfigSnapshots(ctx context.Context, targetID string) ([]ConfigSnapshot, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, target_id, ts_ms, scope, entity_name, config_key, config_value, prev_value
+		FROM (
+			SELECT id, target_id, ts_ms, scope, entity_name, config_key, config_value, prev_value,
+				ROW_NUMBER() OVER (PARTITION BY scope, entity_name, config_key ORDER BY ts_ms DESC, id DESC) AS rn
+			FROM config_snapshots
+			WHERE target_id = ?
+		)
+		WHERE rn = 1
+		ORDER BY ts_ms DESC, id DESC, scope, config_key
+	`, targetID)
 	if err != nil {
 		return nil, err
 	}

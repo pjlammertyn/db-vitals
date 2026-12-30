@@ -53,8 +53,9 @@ func RunHealthChecks(ctx context.Context, store *storage.Store, target storage.T
 			"Configure the target SHA-256 SSH host key fingerprint.")
 	}
 
-	// Keep only the latest value per (scope, entity_name, config_key) so resolved drift does not stick.
-	cfgs, _ := store.ListConfigSnapshots(ctx, target.ID, "", false)
+	// Keep only the latest value per (scope, entity_name, config_key) so resolved drift does not stick
+	// and older baseline keys are never evicted by historical drift rows.
+	cfgs, _ := store.ListLatestConfigSnapshots(ctx, target.ID)
 	latest := latestConfigMap(cfgs)
 
 	if target.Engine == "mssql" {
@@ -102,13 +103,22 @@ func RunHealthChecks(ctx context.Context, store *storage.Store, target storage.T
 type addFindingFunc func(cat, ruleID, sev string, impact float64, title, finding, rec string)
 
 func latestConfigMap(cfgs []storage.ConfigSnapshot) map[string]string {
-	// ListConfigSnapshots returns rows ordered by ts_ms DESC, id DESC; first seen wins.
-	out := make(map[string]string, len(cfgs))
+	type entry struct {
+		tsMs int64
+		id   int64
+		val  string
+	}
+	best := make(map[string]entry, len(cfgs))
 	for _, c := range cfgs {
 		key := strings.ToLower(c.ConfigKey)
-		if _, exists := out[key]; !exists {
-			out[key] = strings.TrimSpace(c.ConfigValue)
+		cur, exists := best[key]
+		if !exists || c.TsMs > cur.tsMs || (c.TsMs == cur.tsMs && c.ID > cur.id) {
+			best[key] = entry{tsMs: c.TsMs, id: c.ID, val: strings.TrimSpace(c.ConfigValue)}
 		}
+	}
+	out := make(map[string]string, len(best))
+	for k, e := range best {
+		out[k] = e.val
 	}
 	return out
 }

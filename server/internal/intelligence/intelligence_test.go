@@ -498,3 +498,50 @@ func TestMSSQLDBADashTierAAndTierBRules(t *testing.T) {
 		t.Fatalf("unexpected warn-tier severities: %+v", got2)
 	}
 }
+
+func TestLatestConfigMapSameMillisecondTiebreak(t *testing.T) {
+	const ts = int64(1700000000000)
+	asc := []storage.ConfigSnapshot{
+		{ID: 1, TsMs: ts, ConfigKey: "ssl", ConfigValue: "off"},
+		{ID: 2, TsMs: ts, ConfigKey: "ssl", ConfigValue: "on"},
+	}
+	desc := []storage.ConfigSnapshot{asc[1], asc[0]}
+	for name, in := range map[string][]storage.ConfigSnapshot{"asc": asc, "desc": desc} {
+		got := latestConfigMap(in)
+		if got["ssl"] != "on" {
+			t.Fatalf("%s: expected highest ID ('on') to win equal ts_ms, got %q", name, got["ssl"])
+		}
+	}
+
+	// End-to-end RunHealthChecks with identical ts_ms rows (ssl=off then ssl=on).
+	dir := filepath.Join(t.TempDir(), "data")
+	s, err := storage.Open(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+
+	tgt, err := s.CreateTarget(ctx, storage.Target{
+		ID: "pg-same-ms", Name: "PG Same MS", Engine: "postgres", DSNEnvVar: "DB_VITALS_TARGET_PG_DSN", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `
+		INSERT INTO config_snapshots (target_id, ts_ms, scope, entity_name, config_key, config_value, prev_value)
+		VALUES (?, ?, 'server_config', '', 'ssl', 'off', NULL),
+		       (?, ?, 'server_config', '', 'ssl', 'on', 'off')
+	`, tgt.ID, ts, tgt.ID, ts); err != nil {
+		t.Fatal(err)
+	}
+	hs, err := RunHealthChecks(ctx, s, tgt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range hs.Findings {
+		if f.RuleID == "PG_SSL_OFF" {
+			t.Fatalf("expected resolved ssl=on NOT to trigger PG_SSL_OFF, got %+v", f)
+		}
+	}
+}
