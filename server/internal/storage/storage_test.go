@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -32,12 +33,12 @@ func TestStoreSchemaEncryptionAuditAndParquet(t *testing.T) {
 		t.Fatalf("expected seeded default alarm template, got %v err=%v", tmpls, err)
 	}
 
-	// File perms enforced at 0600.
+	// File perms enforced at 0600 on Unix (Windows uses NTFS DACLs).
 	info, err := os.Stat(s.DBPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm()&0o077 != 0 {
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
 		t.Fatalf("expected 0600 db file perms, got %04o", info.Mode().Perm())
 	}
 

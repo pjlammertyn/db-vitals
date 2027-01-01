@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -71,16 +72,18 @@ func TestFailClosedValidation(t *testing.T) {
 		t.Fatal("expected RedactLiterals=false when --unsafe-allow-raw-literals set")
 	}
 
-	// Insecure data dir fails.
-	badDir := filepath.Join(t.TempDir(), "world")
-	if err := os.MkdirAll(badDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(badDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Parse([]string{"--data-dir", badDir}); err == nil {
-		t.Fatal("expected insecure data dir perms to fail")
+	// Insecure data dir fails on Unix (Windows uses NTFS DACLs instead of POSIX mode bits).
+	if runtime.GOOS != "windows" {
+		badDir := filepath.Join(t.TempDir(), "world")
+		if err := os.MkdirAll(badDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(badDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Parse([]string{"--data-dir", badDir}); err == nil {
+			t.Fatal("expected insecure data dir perms to fail")
+		}
 	}
 
 	// Valid --data-key-env base64 32 bytes works.
@@ -128,17 +131,19 @@ func TestFailClosedValidation(t *testing.T) {
 		t.Fatal("expected AuthTokenFromFlag=true when passed via CLI flag")
 	}
 
-	// Secret file with loose permissions fails.
-	worldFile := filepath.Join(t.TempDir(), "world.txt")
-	if err := os.WriteFile(worldFile, []byte(longTok), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(worldFile, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("DB_VITALS_TARGET_BAD_PERM_FILE", worldFile)
-	if _, err := ResolveSecret("DB_VITALS_TARGET_BAD_PERM"); err == nil {
-		t.Fatal("expected 0644 secret file to be rejected")
+	// Secret file with loose permissions fails on Unix (Windows uses NTFS DACLs).
+	if runtime.GOOS != "windows" {
+		worldFile := filepath.Join(t.TempDir(), "world.txt")
+		if err := os.WriteFile(worldFile, []byte(longTok), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(worldFile, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("DB_VITALS_TARGET_BAD_PERM_FILE", worldFile)
+		if _, err := ResolveSecret("DB_VITALS_TARGET_BAD_PERM"); err == nil {
+			t.Fatal("expected 0644 secret file to be rejected")
+		}
 	}
 
 	// Symlink secret file fails.

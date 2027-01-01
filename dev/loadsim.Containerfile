@@ -17,7 +17,7 @@ RUN npm ci --ignore-scripts
 COPY web/ ./
 RUN npm run check && npm run build:loadsim
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot AS loadsim
 USER 65532:65532
 COPY --from=go-builder /out/db-vitals-loadsim /usr/local/bin/db-vitals-loadsim
 COPY --from=web-builder /src/web/dist-loadsim /srv/loadsim-web

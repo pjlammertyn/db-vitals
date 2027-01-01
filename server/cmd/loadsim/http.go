@@ -170,23 +170,26 @@ func newLoadsimHandler(ctrl *Controller, webDir string) http.Handler {
 
 	if strings.TrimSpace(webDir) != "" {
 		cleanDir := filepath.Clean(webDir)
+		root, rootErr := os.OpenRoot(cleanDir)
 		fs := http.FileServer(http.Dir(cleanDir))
+		if rootErr == nil {
+			fs = http.FileServerFS(root.FS())
+		}
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(r.URL.Path, "/api/") {
 				writeError(w, http.StatusNotFound, "unknown api route")
 				return
 			}
-			reqPath := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
-			target := filepath.Join(cleanDir, reqPath)
-			if !strings.HasPrefix(target, cleanDir+string(filepath.Separator)) && target != cleanDir {
-				writeError(w, http.StatusForbidden, "invalid path")
+			reqPath := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(r.URL.Path)), "/")
+			if rootErr != nil || reqPath == "" || reqPath == "." || strings.HasPrefix(reqPath, "..") {
+				serveIndex(w, r, root, cleanDir)
 				return
 			}
-			if st, err := os.Stat(target); err == nil && !st.IsDir() {
+			if st, err := root.Stat(reqPath); err == nil && !st.IsDir() {
 				fs.ServeHTTP(w, r)
 				return
 			}
-			http.ServeFile(w, r, filepath.Join(cleanDir, "index.html"))
+			serveIndex(w, r, root, cleanDir)
 		})
 	} else {
 		mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
@@ -198,6 +201,18 @@ func newLoadsimHandler(ctrl *Controller, webDir string) http.Handler {
 	}
 
 	return withSecurityHeaders(mux)
+}
+
+func serveIndex(w http.ResponseWriter, r *http.Request, root *os.Root, cleanDir string) {
+	if root != nil {
+		if data, err := root.ReadFile("index.html"); err == nil {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(data)
+			return
+		}
+	}
+	http.ServeFile(w, r, filepath.Join(cleanDir, "index.html"))
 }
 
 func withSecurityHeaders(next http.Handler) http.Handler {

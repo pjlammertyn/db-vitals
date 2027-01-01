@@ -267,8 +267,8 @@ func (c *Config) Validate() error {
 		if !info.IsDir() {
 			return fmt.Errorf("--data-dir %q exists and is not a directory", c.DataDir)
 		}
-		if info.Mode().Perm()&0o077 != 0 {
-			return fmt.Errorf("--data-dir %q has insecure permissions %04o; expected 0700 (no group/world access)", c.DataDir, info.Mode().Perm())
+		if err := security.CheckPrivateMode(info, fmt.Sprintf("--data-dir %q", c.DataDir), "0700 (no group/world access)"); err != nil {
+			return err
 		}
 	} else if os.IsNotExist(err) {
 		if err := os.MkdirAll(c.DataDir, 0o700); err != nil {
@@ -348,8 +348,8 @@ func ResolveSecret(envName string) (string, error) {
 		if !info.Mode().IsRegular() {
 			return "", fmt.Errorf("secret file %s (%s) must be a regular file", fileEnv, cleanPath)
 		}
-		if info.Mode().Perm()&0o077 != 0 {
-			return "", fmt.Errorf("secret file %s (%s) has insecure permissions %04o; expected 0600 or stricter", fileEnv, cleanPath, info.Mode().Perm())
+		if err := security.CheckPrivateMode(info, fmt.Sprintf("secret file %s (%s)", fileEnv, cleanPath), "0600 or stricter"); err != nil {
+			return "", err
 		}
 		b, err := os.ReadFile(cleanPath) // #nosec G304 -- operator-provided secret file path checked for symlink/type/mode
 		if err != nil {

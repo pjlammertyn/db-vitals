@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -63,6 +64,18 @@ func EnsureSecureDir(path string) error {
 		return err
 	}
 	return os.Chmod(clean, 0o700) // #nosec G302 -- directory requires 0700 traverse bit per spec 06 §4
+}
+
+// CheckPrivateMode enforces no group/world POSIX permission bits on Unix.
+// On Windows, Go synthesizes 0777/0666 because NTFS uses DACLs (enforced via install-service.ps1).
+func CheckPrivateMode(info os.FileInfo, desc, expected string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("%s has insecure permissions %04o; expected %s", desc, info.Mode().Perm(), expected)
+	}
+	return nil
 }
 
 // EnforceFilePerm sets 0600 permissions on an existing file.
