@@ -2,12 +2,10 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
-	"math/big"
 	"net"
 	"net/url"
 	"os"
@@ -36,7 +34,15 @@ type simConfig struct {
 	blockingHold     time.Duration
 	deadlocks        bool
 	allowNonLoopback bool
+	allowedHosts     string
 	reset            bool
+
+	// Multi-target Web GUI / control plane mode
+	httpAddr    string
+	webDir      string
+	pgDSNEnv    string
+	mssqlDSNEnv string
+	autostart   bool
 }
 
 type stats struct {
@@ -62,25 +68,68 @@ func main() {
 func parseFlags(args []string) simConfig {
 	fs := flag.NewFlagSet("db-vitals-loadsim", flag.ExitOnError)
 	var cfg simConfig
-	fs.StringVar(&cfg.engine, "engine", "", "Target test database engine: postgres|mssql (required)")
+	fs.StringVar(&cfg.engine, "engine", "", "Legacy CLI mode target engine: postgres|mssql")
 	fs.StringVar(&cfg.dsnEnv, "dsn-env", "", "Env var holding read-write test DSN (default LOADSIM_PG_DSN / LOADSIM_MSSQL_DSN)")
-	fs.StringVar(&cfg.profile, "profile", "all", "Workload profile: all|mixed|oltp|blocking|reporting|tempdb")
-	fs.IntVar(&cfg.workers, "workers", 6, "Concurrent workload goroutines")
+	fs.StringVar(&cfg.profile, "profile", "all", "Legacy CLI workload profile: all|mixed|oltp|blocking|reporting|tempdb")
+	fs.IntVar(&cfg.workers, "workers", 6, "Concurrent workload goroutines (CLI mode)")
 	fs.DurationVar(&cfg.duration, "duration", 0, "Total run duration (0 = until SIGINT/SIGTERM)")
-	fs.IntVar(&cfg.seedRows, "seed-rows", 10000, "Initial rows seeded into sim_orders")
+	fs.IntVar(&cfg.seedRows, "seed-rows", 10000, "Initial rows seeded into sim_orders (CLI mode)")
 	fs.DurationVar(&cfg.blockingEvery, "blocking-every", 30*time.Second, "Interval between simulated blocking incidents")
 	fs.DurationVar(&cfg.blockingHold, "blocking-hold", 5*time.Second, "Duration lead blocker holds row lock on id=1")
 	fs.BoolVar(&cfg.deadlocks, "deadlocks", false, "Enable periodic 2-row deadlock simulation")
 	fs.BoolVar(&cfg.allowNonLoopback, "allow-non-loopback", false, "Explicitly allow non-loopback test hosts")
-	fs.BoolVar(&cfg.reset, "reset", false, "Drop and recreate simulation tables before seeding")
+	fs.StringVar(&cfg.allowedHosts, "allowed-hosts", "", "Comma-separated extra test hostnames allowed alongside loopback (e.g. postgres,mssql)")
+	fs.BoolVar(&cfg.reset, "reset", false, "Drop and recreate simulation tables before seeding (CLI mode)")
+
+	fs.StringVar(&cfg.httpAddr, "http-addr", "", "Start multi-target Web GUI/API server on this address (e.g. 127.0.0.1:18080)")
+	fs.StringVar(&cfg.webDir, "web-dir", "", "Directory serving built Load Simulator Lit SPA (dist-loadsim)")
+	fs.StringVar(&cfg.pgDSNEnv, "pg-dsn-env", "LOADSIM_PG_DSN", "Env var holding PostgreSQL Pagila read-write DSN (Web mode)")
+	fs.StringVar(&cfg.mssqlDSNEnv, "mssql-dsn-env", "LOADSIM_MSSQL_DSN", "Env var holding SQL Server Northwind read-write DSN (Web mode)")
+	fs.BoolVar(&cfg.autostart, "autostart", false, "Automatically start OLTP Balanced preset on launch (Web mode)")
 	_ = fs.Parse(args)
 	return cfg
 }
 
+func parseAllowedHosts(raw string) []string {
+	var out []string
+	for _, h := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(h); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
 func run(cfg simConfig) error {
+	allowedHosts := parseAllowedHosts(cfg.allowedHosts)
+
+	if strings.TrimSpace(cfg.httpAddr) != "" {
+		pgDSN, err := config.ResolveSecret(cfg.pgDSNEnv)
+		if err != nil {
+			return err
+		}
+		if pgDSN != "" {
+			if err := validateTargetDSN("postgres", pgDSN, cfg.allowNonLoopback, allowedHosts); err != nil {
+				return fmt.Errorf("postgres DSN rejected: %w", err)
+			}
+		}
+		mssqlDSN, err := config.ResolveSecret(cfg.mssqlDSNEnv)
+		if err != nil {
+			return err
+		}
+		if mssqlDSN != "" {
+			if err := validateTargetDSN("mssql", mssqlDSN, cfg.allowNonLoopback, allowedHosts); err != nil {
+				return fmt.Errorf("mssql DSN rejected: %w", err)
+			}
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		return runHTTPServer(ctx, cfg.httpAddr, cfg.webDir, pgDSN, mssqlDSN, cfg.autostart)
+	}
+
 	cfg.engine = strings.ToLower(strings.TrimSpace(cfg.engine))
 	if cfg.engine != "postgres" && cfg.engine != "mssql" {
-		return errors.New("--engine must be 'postgres' or 'mssql'")
+		return errors.New("specify --http-addr for Web GUI mode or --engine=postgres|mssql for CLI mode")
 	}
 	cfg.profile = strings.ToLower(strings.TrimSpace(cfg.profile))
 	switch cfg.profile {
@@ -109,7 +158,7 @@ func run(cfg simConfig) error {
 	if dsn == "" {
 		return fmt.Errorf("env var %s (or %s_FILE) is empty or unset", cfg.dsnEnv, cfg.dsnEnv)
 	}
-	if err := validateLoopbackDSN(cfg.engine, dsn, cfg.allowNonLoopback); err != nil {
+	if err := validateTargetDSN(cfg.engine, dsn, cfg.allowNonLoopback, allowedHosts); err != nil {
 		return err
 	}
 
@@ -215,6 +264,11 @@ func run(cfg simConfig) error {
 
 // validateLoopbackDSN refuses non-loopback hosts unless allowNonLoopback is explicitly true.
 func validateLoopbackDSN(engine, dsn string, allowNonLoopback bool) error {
+	return validateTargetDSN(engine, dsn, allowNonLoopback, nil)
+}
+
+// validateTargetDSN allows loopback hosts plus explicit container/test hostnames in allowedHosts.
+func validateTargetDSN(engine, dsn string, allowNonLoopback bool, allowedHosts []string) error {
 	if allowNonLoopback {
 		return nil
 	}
@@ -225,11 +279,16 @@ func validateLoopbackDSN(engine, dsn string, allowNonLoopback bool) error {
 	if strings.EqualFold(host, "localhost") {
 		return nil
 	}
+	for _, allowed := range allowedHosts {
+		if strings.EqualFold(host, allowed) {
+			return nil
+		}
+	}
 	ip := net.ParseIP(host)
 	if ip != nil && ip.IsLoopback() {
 		return nil
 	}
-	return fmt.Errorf("refusing non-loopback loadsim target host %q (pass --allow-non-loopback to override)", host)
+	return fmt.Errorf("refusing non-loopback loadsim target host %q (pass --allowed-hosts or --allow-non-loopback to override)", host)
 }
 
 func extractDSNHost(engine, dsn string) string {
@@ -266,17 +325,6 @@ func extractDSNHost(engine, dsn string) string {
 	return ""
 }
 
-func randInt(max int) int {
-	if max <= 1 {
-		return 0
-	}
-	n, err := rand.Int(rand.Reader, big.NewInt(int64(max)))
-	if err != nil {
-		return 0
-	}
-	return int(n.Int64())
-}
-
 func prepareSchema(ctx context.Context, db *sql.DB, engine string, seedRows int, reset bool) error {
 	if engine == "postgres" {
 		if reset {
@@ -305,7 +353,6 @@ func prepareSchema(ctx context.Context, db *sql.DB, engine string, seedRows int,
 				payload TEXT NOT NULL,
 				created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 			)`,
-			// Intentionally unused index on payload to exercise the Unused Index Advisor.
 			`CREATE INDEX IF NOT EXISTS idx_sim_orders_unused ON sim_orders (payload)`,
 		}
 		for _, q := range ddls {
@@ -339,7 +386,6 @@ func prepareSchema(ctx context.Context, db *sql.DB, engine string, seedRows int,
 		return nil
 	}
 
-	// SQL Server schema
 	if reset {
 		_, _ = db.ExecContext(ctx, `IF OBJECT_ID('dbo.sim_orders', 'U') IS NOT NULL DROP TABLE dbo.sim_orders;`)
 		_, _ = db.ExecContext(ctx, `IF OBJECT_ID('dbo.sim_accounts', 'U') IS NOT NULL DROP TABLE dbo.sim_accounts;`)
@@ -422,7 +468,7 @@ func runWorker(ctx context.Context, db *sql.DB, engine, kind string, st *stats) 
 
 func doOLTP(ctx context.Context, db *sql.DB, engine string) error {
 	op := randInt(10)
-	acctID := 4 + randInt(196) // keep ids 1..3 reserved for blocking/deadlock demos
+	acctID := 4 + randInt(196)
 	if engine == "postgres" {
 		switch {
 		case op < 4:
@@ -446,7 +492,6 @@ func doOLTP(ctx context.Context, db *sql.DB, engine string) error {
 			return err
 		}
 	}
-	// SQL Server
 	switch {
 	case op < 4:
 		var bal int64
@@ -525,7 +570,6 @@ func doTempDB(ctx context.Context, db *sql.DB, engine string) error {
 		}
 		return tx.Commit()
 	}
-	// SQL Server TempDB temp-table & sort pressure
 	var cnt int
 	return db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM (
@@ -569,7 +613,6 @@ func triggerBlocking(ctx context.Context, db *sql.DB, engine string, hold time.D
 		_ = tx.Rollback()
 		return
 	}
-
 	var wg sync.WaitGroup
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
@@ -580,7 +623,6 @@ func triggerBlocking(ctx context.Context, db *sql.DB, engine string, hold time.D
 			_, _ = db.ExecContext(vCtx, updateSQL)
 		}()
 	}
-
 	timer := time.NewTimer(hold)
 	select {
 	case <-ctx.Done():
@@ -626,7 +668,6 @@ func triggerDeadlockPair(ctx context.Context, db *sql.DB, engine string, firstID
 		return false
 	}
 	defer func() { _ = tx.Rollback() }()
-
 	stmt := `UPDATE sim_accounts SET balance_cents = balance_cents + 1 WHERE id = $1`
 	if engine == "mssql" {
 		stmt = `UPDATE dbo.sim_accounts SET balance_cents = balance_cents + 1 WHERE id = @p1`

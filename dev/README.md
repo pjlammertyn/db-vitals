@@ -1,116 +1,110 @@
-# Local Podman Test Databases & Load Simulator
+# Local Podman Sample Databases & Load Simulator Web GUI
 
-Run isolated, loopback-only **PostgreSQL 19** and **SQL Server 2022** containers with Podman and generate realistic workload telemetry to test `db-vitals` end to end.
+Run an isolated, loopback-only simulation stack with **PostgreSQL 19 (Pagila)**, **SQL Server 2025 Express (Northwind)**, and a containerized **Load Simulator with a Lit + `@lit-labs/signals` Web GUI** to tweak database traffic live while testing `db-vitals`.
 
-> **Security note:** Every credential below is a throwaway loopback-only dev password. Never expose these ports beyond `127.0.0.1` or reuse these passwords outside local testing.
+> **Security note:** Every credential below is a throwaway loopback-only dev password. All published ports bind strictly to `127.0.0.1`. Never reuse these passwords or expose these ports outside local testing.
 
 ---
 
-## 1. Start Test Databases with Podman
+## 1. Quick Start
 
-### Option A: `podman run` (Direct, No Compose Needed)
+| Service | Endpoint | Sample Database & Data |
+| :--- | :--- | :--- |
+| **PostgreSQL 19** (`pg_stat_statements` + `track_io_timing`) | `127.0.0.1:15432` | **`pagila`** — canonical DVD-rental schema (6 languages, 16 categories, 200 actors, 600 customers, 1,000 films, 4,500 inventory, 16,000 rentals, 16,000 payments + unused index `idx_film_unused_special_features`) |
+| **SQL Server 2025 Express** (Query Store ON) | `127.0.0.1:11433` | **`Northwind`** — canonical Microsoft schema (8 categories, 29 suppliers, 77 products, 91 customers, 9 employees, 3 shippers, 15,000 orders `10248..25247`, ~30,000 order details + unused index `IX_Orders_UnusedShipName`) |
+| **Load Simulator Web GUI** (Lit + `@lit-labs/signals`) | **`http://127.0.0.1:18080`** | Controls both databases live via REST + 1s SSE |
 
-#### PostgreSQL 19 (with `pg_stat_statements`)
+### Option A: `podman compose` (`dev/compose.yml`)
+
 ```bash
-podman run -d --name dbvitals-pg \
-  -p 127.0.0.1:15432:5432 \
-  -e POSTGRES_DB=dbvitals_test \
-  -e POSTGRES_USER=postgres \
-  -e POSTGRES_PASSWORD=dev_only_postgres_pass \
-  -v "$(pwd)/dev/init-postgres.sql:/docker-entrypoint-initdb.d/01-init.sql:ro,Z" \
-  docker.io/library/postgres:19-alpine \
-  postgres -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all
+podman compose -f dev/compose.yml up -d --build
 
-# Wait until ready
-podman exec dbvitals-pg pg_isready -U postgres -d dbvitals_test
+# Check startup status & logs
+podman compose -f dev/compose.yml ps
+podman compose -f dev/compose.yml logs -f loadsim
 ```
 
-#### SQL Server 2022 Express (with Query Store enabled)
+### Option B: Direct `podman` CLI (No Compose Needed)
+
 ```bash
+# 1. Create an isolated bridge network so loadsim can reach postgres and mssql by alias
+podman network create dbvitals-sim-net
+
+# 2. Start PostgreSQL 19 with Pagila preloaded
+podman run -d --name dbvitals-pg \
+  --network dbvitals-sim-net --network-alias postgres \
+  -p 127.0.0.1:15432:5432 \
+  -e POSTGRES_DB=pagila \
+  -e POSTGRES_USER=postgres \
+  -e POSTGRES_PASSWORD=dev_only_postgres_pass \
+  -v "$(pwd)/dev/init-postgres.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro,Z" \
+  -v "$(pwd)/dev/seed-postgres-pagila.sql:/docker-entrypoint-initdb.d/02-pagila.sql:ro,Z" \
+  docker.io/library/postgres:19-alpine \
+  postgres -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c track_io_timing=on
+
+# Wait until ready over TCP (avoid matching the temporary initdb Unix socket)
+podman exec dbvitals-pg pg_isready -h 127.0.0.1 -U postgres -d pagila
+
+# 3. Start SQL Server 2025 Express and preload Northwind
 podman run -d --name dbvitals-mssql \
+  --network dbvitals-sim-net --network-alias mssql \
   -p 127.0.0.1:11433:1433 \
   -e ACCEPT_EULA=Y \
   -e MSSQL_PID=Express \
   -e 'MSSQL_SA_PASSWORD=DevOnly!Pass123' \
   -v "$(pwd)/dev/init-mssql.sql:/opt/db-vitals-init/init-mssql.sql:ro,Z" \
-  mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04
+  -v "$(pwd)/dev/seed-mssql-northwind.sql:/opt/db-vitals-init/seed-mssql-northwind.sql:ro,Z" \
+  mcr.microsoft.com/mssql/server:2025-latest
 
-# Wait ~15-20s for SQL Server startup, then provision dbvitals_test, dbvitals_ro, and dbvitals_sim
+# Wait ~15-20s for SQL Server startup, then create roles & seed Northwind
 podman exec dbvitals-mssql /opt/mssql-tools18/bin/sqlcmd \
-  -S 127.0.0.1 -U sa -P 'DevOnly!Pass123' -No \
+  -S 127.0.0.1 -U sa -P 'DevOnly!Pass123' -C -b \
   -i /opt/db-vitals-init/init-mssql.sql
+podman exec dbvitals-mssql /opt/mssql-tools18/bin/sqlcmd \
+  -S 127.0.0.1 -U sa -P 'DevOnly!Pass123' -C -b \
+  -i /opt/db-vitals-init/seed-mssql-northwind.sql
+
+# 4. Build and run the hardened Load Simulator Web GUI container
+podman build -f dev/loadsim.Containerfile -t localhost/db-vitals-loadsim:dev .
+podman run -d --name dbvitals-loadsim \
+  --network dbvitals-sim-net \
+  -p 127.0.0.1:18080:18080 \
+  --read-only \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  -e LOADSIM_PG_DSN="postgres://dbvitals_sim:dev_only_sim_pass@postgres:5432/pagila?sslmode=disable" \
+  -e LOADSIM_MSSQL_DSN="sqlserver://dbvitals_sim:DevOnly%21SimPass123@mssql:1433?database=Northwind&encrypt=true&TrustServerCertificate=true" \
+  localhost/db-vitals-loadsim:dev \
+  --http-addr=0.0.0.0:18080 \
+  --web-dir=/srv/loadsim-web \
+  --allowed-hosts=postgres,mssql
 ```
 
-*(Note: the `:ro,Z` mount option works seamlessly on SELinux hosts such as Fedora/RHEL/rootless Podman.)*
-
-### Option B: `podman compose`
-```bash
-# PostgreSQL only
-podman compose -f dev/compose.yml up -d
-
-# PostgreSQL + SQL Server 2022
-podman compose -f dev/compose.yml --profile mssql up -d
-podman compose -f dev/compose.yml --profile mssql exec mssql \
-  /opt/mssql-tools18/bin/sqlcmd -S 127.0.0.1 -U sa -P 'DevOnly!Pass123' -No \
-  -i /opt/db-vitals-init/init-mssql.sql
-```
+*(Note: `:ro,Z` handles SELinux relabeling cleanly on Fedora/RHEL/rootless Podman.)*
 
 ---
 
-## 2. Build & Run the Load Simulator (`db-vitals-loadsim`)
+## 2. Using the Load Simulator Web GUI
 
-`db-vitals-loadsim` lives in [server/cmd/loadsim/](../server/cmd/loadsim/) (completely isolated from `db-vitals-server` so the monitor binary remains strictly read-only). It refuses non-loopback hosts unless `--allow-non-loopback` is explicitly passed.
+Open **`http://127.0.0.1:18080`** in your browser. Inspired by **HammerDB (TPC-C)**, **pgbench**, **sysbench**, and **SQLQueryStress**, it lets you independently control **PostgreSQL (`pagila`)** and **SQL Server (`Northwind`)**:
 
-```bash
-cd server
-CGO_ENABLED=0 go build -mod=readonly -trimpath -tags purego -ldflags="-s -w" -o ../dist/db-vitals-loadsim ./cmd/loadsim
-cd ..
-```
-
-### Simulate Load on PostgreSQL
-```bash
-export LOADSIM_PG_DSN="postgres://dbvitals_sim:dev_only_sim_pass@127.0.0.1:15432/dbvitals_test?sslmode=disable"
-./dist/db-vitals-loadsim --engine=postgres --profile=all --workers=6 --deadlocks --reset
-```
-
-### Simulate Load on SQL Server
-```bash
-export LOADSIM_MSSQL_DSN="sqlserver://dbvitals_sim:DevOnly%21SimPass123@127.0.0.1:11433?database=dbvitals_test&encrypt=true&TrustServerCertificate=true"
-./dist/db-vitals-loadsim --engine=mssql --profile=all --workers=6 --deadlocks --reset
-```
-
-### Available Flags & Profiles
-| Flag | Default | Purpose |
-| :--- | :--- | :--- |
-| `--engine` | *(required)* | `postgres` or `mssql` |
-| `--dsn-env` | `LOADSIM_PG_DSN` / `LOADSIM_MSSQL_DSN` | Env var holding the test DB read-write DSN |
-| `--profile` | `all` | `all`, `mixed`, `oltp`, `blocking`, `reporting`, or `tempdb` |
-| `--workers` | `6` | Concurrent workload goroutines |
-| `--duration` | `0` | Run time (e.g. `2m`); `0` runs until `Ctrl+C` |
-| `--seed-rows` | `10000` | Initial rows seeded into `sim_orders` |
-| `--blocking-every` | `30s` | Interval between simulated lead-blocker incidents |
-| `--blocking-hold` | `5s` | How long the lead blocker holds row lock on `id = 1` |
-| `--deadlocks` | `false` | Periodically trigger 2-row cross-order deadlocks |
-| `--reset` | `false` | Drop and recreate `sim_accounts` / `sim_orders` first |
-| `--allow-non-loopback` | `false` | Explicit opt-in for non-loopback test hosts |
-
-What the workload exercises inside `db-vitals`:
-- **OLTP (`oltp`):** point lookups, order inserts, account balance updates, old-row deletes → Batch Req/sec, Buffer Hit Ratio, I/O writes, PG dead tuples/autovacuum, SQL redaction verification (synthetic emails & amounts).
-- **Reporting (`reporting`):** unindexed `GROUP BY region, status` + range scans → CPU, logical reads, top queries, **Missing Index Advisor** signals (plus an unused index on `payload` for **Unused Index Advisor**).
-- **TempDB (`tempdb`):** temporary table creation & sort bursts → TempDB/temp file stats and memory grants.
-- **Blocking (`blocking`):** lead blocker holds lock on `sim_accounts.id = 1` while 2 victims wait → `blocking` architecture node, `Lock` waits in 1s ASH, `blocked_count`/`max_block_sec` alarms.
-- **Deadlocks (`--deadlocks`):** opposite lock order on `id = 2` and `id = 3` every 45s.
+- **Live Presets:** *Idle*, *OLTP Balanced* (TPC-C), *Read-Heavy* (sysbench), *Write Storm* (pgbench), *Reporting & Spills* (TPROC-H), *Contention & Deadlocks* (SQLQueryStress).
+- **Concurrency & Pacing:** Live-scaling goroutine connections (`1..64`), think time (`0..2000 ms`), and optional token-bucket QPS cap (`0..1000 ops/s`, `0` = unlimited).
+- **Operation Mix (%):** Real-time sliders + stacked distribution bar + one-click *Normalize 100%* for `SELECT`, `INSERT`, `UPDATE`, `DELETE`, multi-table `Reporting`, and `TempDB / work_mem` spills.
+  - `DELETE` and **Reset Synthetic Rows** only remove rows created above the preloaded baseline (`rental_id > 16000` in Pagila / `OrderID > 25247` in Northwind), so sample data is never wiped.
+- **Fault Injection:** Toggle periodic blocking chains (configurable interval, hold duration, victim count), periodic cross-order deadlock pairs, and slow queries (`pg_sleep` / `WAITFOR DELAY`), plus one-click **Trigger Blocking** and **Trigger Deadlock** buttons.
+- **Live Telemetry:** 1s SSE throughput (`ops/s`), Avg/P95 latency, active vs. target connections, error count, 60s SVG sparklines, per-operation counters, and scrubbed event log.
 
 ---
 
-## 3. Connect `db-vitals` to the Test Databases
+## 3. Connect `db-vitals` to the Sample Databases
 
-Start `db-vitals-server` with read-only `dbvitals_ro` DSNs:
+Start `db-vitals-server` using the least-privilege `dbvitals_ro` accounts (strictly read-only):
 
 ```bash
 mkdir -p .devdata && chmod 700 .devdata
-export DB_VITALS_TARGET_PG_DSN="postgres://dbvitals_ro:dev_only_ro_pass@127.0.0.1:15432/dbvitals_test?sslmode=disable"
-export DB_VITALS_TARGET_MSSQL_DSN="sqlserver://dbvitals_ro:DevOnly%21RoPass123@127.0.0.1:11433?database=dbvitals_test&encrypt=true&TrustServerCertificate=true"
+export DB_VITALS_TARGET_PG_DSN="postgres://dbvitals_ro:dev_only_ro_pass@127.0.0.1:15432/pagila?sslmode=disable"
+export DB_VITALS_TARGET_MSSQL_DSN="sqlserver://dbvitals_ro:DevOnly%21RoPass123@127.0.0.1:11433?database=Northwind&encrypt=true&TrustServerCertificate=true"
 
 ./dist/db-vitals-server \
   --addr=127.0.0.1:8080 \
@@ -118,24 +112,54 @@ export DB_VITALS_TARGET_MSSQL_DSN="sqlserver://dbvitals_ro:DevOnly%21RoPass123@1
   --data-dir=./.devdata
 ```
 
-In a second terminal, start the frontend:
+In a second terminal, start the `db-vitals` dashboard:
 
 ```bash
 npm --prefix web run dev -- --host 127.0.0.1 --port 5173
 ```
 
 Open `http://127.0.0.1:5173`, go to **Alarms & Admin → Targets & Admin**, and register:
-- `local-pg` (`postgres`, `dsn_env_var`: `DB_VITALS_TARGET_PG_DSN`)
-- `local-mssql` (`mssql`, `dsn_env_var`: `DB_VITALS_TARGET_MSSQL_DSN`, `tls_mode`: `trust-cert-unsafe` for the container's self-signed certificate — note that `db-vitals` will intentionally display a security banner and Health Check finding for this target!)
+- `local-pagila` (`postgres`, `dsn_env_var`: `DB_VITALS_TARGET_PG_DSN`)
+- `local-northwind` (`mssql`, `dsn_env_var`: `DB_VITALS_TARGET_MSSQL_DSN`, `tls_mode`: `trust-cert-unsafe` for the container's self-signed certificate — `db-vitals` will intentionally display a security banner and Health Check finding for this target)
 
 ---
 
-## 4. Tear Down
+## 4. Legacy CLI Mode (Optional)
+
+The original single-target CLI mode in `server/cmd/loadsim` remains supported without starting the web server:
 
 ```bash
-# Direct podman run
-podman rm -f dbvitals-pg dbvitals-mssql
+cd server
+CGO_ENABLED=0 go build -mod=readonly -trimpath -tags purego -ldflags="-s -w" -o ../dist/db-vitals-loadsim ./cmd/loadsim
+cd ..
 
-# Or podman compose
-podman compose -f dev/compose.yml --profile mssql down -v
+export LOADSIM_PG_DSN="postgres://dbvitals_sim:dev_only_sim_pass@127.0.0.1:15432/pagila?sslmode=disable"
+./dist/db-vitals-loadsim --engine=postgres --profile=all --workers=6 --deadlocks --reset
+```
+
+---
+
+## 5. Develop the Load Simulator Web GUI Locally
+
+```bash
+# Terminal 1: run loadsim backend on 127.0.0.1:18080
+export LOADSIM_PG_DSN="postgres://dbvitals_sim:dev_only_sim_pass@127.0.0.1:15432/pagila?sslmode=disable"
+export LOADSIM_MSSQL_DSN="sqlserver://dbvitals_sim:DevOnly%21SimPass123@127.0.0.1:11433?database=Northwind&encrypt=true&TrustServerCertificate=true"
+./dist/db-vitals-loadsim --http-addr=127.0.0.1:18080
+
+# Terminal 2: run Vite HMR dev server on http://127.0.0.1:5174 (proxies /api -> 18080)
+npm --prefix web run dev:loadsim
+```
+
+---
+
+## 6. Tear Down
+
+```bash
+# Option A: podman compose
+podman compose -f dev/compose.yml down -v
+
+# Option B: direct podman CLI
+podman rm -f dbvitals-loadsim dbvitals-pg dbvitals-mssql
+podman network rm dbvitals-sim-net
 ```

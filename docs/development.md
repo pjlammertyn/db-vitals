@@ -79,7 +79,7 @@ When adding or editing a query:
 ## 5. Local End-to-End Testing with Podman & Load Simulator
 
 See [dev/README.md](../dev/README.md) for complete instructions to:
-1. Launch loopback-only **PostgreSQL 17** (`127.0.0.1:15432`) and **SQL Server 2022** (`127.0.0.1:11433`) via `podman run` or `podman compose`.
+1. Launch loopback-only **PostgreSQL 17** (`127.0.0.1:15432`) and **SQL Server 2025 Express** (`127.0.0.1:11433`) via `podman run` or `podman compose`.
 2. Provision least-privilege `dbvitals_ro` and test-scoped `dbvitals_sim` roles using `init-postgres.sql` and `init-mssql.sql`.
 3. Drive realistic OLTP, reporting, TempDB, blocking, and deadlock load via `db-vitals-loadsim`.
 4. Connect `db-vitals-server` (`--addr=127.0.0.1:8080`) and the Vite dev server (`npm --prefix web run dev -- --host 127.0.0.1 --port 5173`).

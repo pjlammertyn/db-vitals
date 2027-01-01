@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:loadsim": "vite --config vite.loadsim.config.ts",
     "build": "tsc --noEmit && vite build",
+    "build:loadsim": "tsc --noEmit && vite build --config vite.loadsim.config.ts",
     "check": "tsc --noEmit && node scripts/check-xss.mjs",
     "test:e2e": "node scripts/check-xss.mjs"
   },

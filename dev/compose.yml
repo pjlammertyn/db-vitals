@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: MPL-2.0
-# Local Dev/Test Interop Compose Stack for db-vitals
-# Start PostgreSQL only:
-#   podman compose -f dev/compose.yml up -d
-#   docker compose -f dev/compose.yml up -d
-# Include SQL Server:
-#   docker compose -f dev/compose.yml --profile mssql up -d
+# Local Dev/Simulation Compose Stack for db-vitals
+# Starts:
+#   - PostgreSQL 19 preloaded with Pagila (127.0.0.1:15432)
+#   - SQL Server 2025 Express preloaded with Northwind (127.0.0.1:11433)
+#   - Load Simulator + Lit/Signals Web GUI (http://127.0.0.1:18080)
 #
-# All ports bind strictly to 127.0.0.1 and use throwaway loopback test credentials.
+# Run all services:
+#   podman compose -f dev/compose.yml up -d --build
+#
+# All published ports bind strictly to 127.0.0.1 and use throwaway loopback dev credentials.
 
 services:
   postgres:
@@ -17,33 +19,75 @@ services:
       - "shared_preload_libraries=pg_stat_statements"
       - "-c"
       - "pg_stat_statements.track=all"
+      - "-c"
+      - "track_io_timing=on"
     environment:
-      POSTGRES_DB: "dbvitals_test"
+      POSTGRES_DB: "pagila"
       POSTGRES_USER: "postgres"
       POSTGRES_PASSWORD: "dev_only_postgres_pass"
     volumes:
-      - ./init-postgres.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./init-postgres.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro,Z
+      - ./seed-postgres-pagila.sql:/docker-entrypoint-initdb.d/02-pagila.sql:ro,Z
     ports:
       - "127.0.0.1:15432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d dbvitals_test"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d pagila"]
       interval: 5s
       timeout: 3s
-      retries: 12
+      retries: 15
 
   mssql:
-    image: mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04
-    profiles: ["mssql"]
+    image: mcr.microsoft.com/mssql/server:2025-latest
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Express"
       MSSQL_SA_PASSWORD: "DevOnly!Pass123"
-    volumes:
-      - ./init-mssql.sql:/opt/db-vitals-init/init-mssql.sql:ro
     ports:
       - "127.0.0.1:11433:1433"
     healthcheck:
-      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S 127.0.0.1 -U sa -P 'DevOnly!Pass123' -No -Q 'SELECT 1' || exit 1"]
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S 127.0.0.1 -U sa -P 'DevOnly!Pass123' -C -Q 'SELECT 1' || exit 1"]
       interval: 10s
       timeout: 5s
-      retries: 15
+      retries: 20
+
+  mssql-init:
+    image: mcr.microsoft.com/mssql/server:2025-latest
+    restart: "no"
+    depends_on:
+      mssql:
+        condition: service_healthy
+    environment:
+      ACCEPT_EULA: "Y"
+    volumes:
+      - ./init-mssql.sql:/opt/db-vitals-init/init-mssql.sql:ro,Z
+      - ./seed-mssql-northwind.sql:/opt/db-vitals-init/seed-mssql-northwind.sql:ro,Z
+    entrypoint:
+      - "/bin/bash"
+      - "-ec"
+      - >-
+        /opt/mssql-tools18/bin/sqlcmd -S mssql,1433 -U sa -P 'DevOnly!Pass123' -C -b -i /opt/db-vitals-init/init-mssql.sql &&
+        /opt/mssql-tools18/bin/sqlcmd -S mssql,1433 -U sa -P 'DevOnly!Pass123' -C -b -i /opt/db-vitals-init/seed-mssql-northwind.sql
+
+  loadsim:
+    build:
+      context: ..
+      dockerfile: dev/loadsim.Containerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mssql-init:
+        condition: service_completed_successfully
+    environment:
+      LOADSIM_PG_DSN: "postgres://dbvitals_sim:dev_only_sim_pass@postgres:5432/pagila?sslmode=disable"
+      LOADSIM_MSSQL_DSN: "sqlserver://dbvitals_sim:DevOnly%21SimPass123@mssql:1433?database=Northwind&encrypt=true&TrustServerCertificate=true"
+    command:
+      - "--http-addr=0.0.0.0:18080"
+      - "--web-dir=/srv/loadsim-web"
+      - "--allowed-hosts=postgres,mssql"
+    ports:
+      - "127.0.0.1:18080:18080"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"

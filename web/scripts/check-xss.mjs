@@ -34,7 +34,7 @@ function walk(dir) {
   return out;
 }
 
-const files = [...walk('src'), 'index.html'];
+const files = [...walk('src'), 'index.html', 'loadsim/index.html'];
 let violations = 0;
 for (const file of files) {
   const content = readFileSync(file, 'utf8');

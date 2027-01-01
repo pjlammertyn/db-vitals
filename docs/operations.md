@@ -13,7 +13,7 @@ For complete deployment manifests and step-by-step commands, see [`deploy/README
 | **Podman Quadlet** | [`deploy/quadlet/`](../deploy/quadlet/) | Non-root `65532:65532` distroless server, `ReadOnly=true`, `DropCapability=ALL`, `NoNewPrivileges=true`, Podman `Secret=` mounted to `*_FILE`. |
 | **Linux systemd** | [`deploy/systemd/`](../deploy/systemd/) | Dedicated `db-vitals` user, `StateDirectoryMode=0700`, `UMask=0077`, `ProtectSystem=strict`, `PrivateTmp=true`, `NoNewPrivileges=yes`, `0600` `EnvironmentFile`. |
 | **Windows Service** | [`deploy/windows/install-service.ps1`](../deploy/windows/install-service.ps1) | `NT SERVICE\DBVitalsServer` account, `icacls` strict NTFS ACLs (`SYSTEM`, `Administrators`, service account only), fail-closed `-AllowRemote` checks, automatic restart recovery. |
-| **Local Dev Stack** | [`dev/`](../dev/) | Loopback-only PostgreSQL 17 & SQL Server 2022 + isolated `db-vitals-loadsim` load simulator. |
+| **Local Dev Stack** | [`dev/`](../dev/) | Loopback-only PostgreSQL 17 & SQL Server 2025 Express + isolated `db-vitals-loadsim` load simulator. |
 
 ---
 

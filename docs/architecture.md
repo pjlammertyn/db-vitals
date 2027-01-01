@@ -75,7 +75,7 @@ db-vitals/
 │   ├── quadlet/                  # Hardened Podman Quadlet units + Caddyfile
 │   ├── systemd/                  # Linux systemd unit + env/bootstrap examples
 │   └── windows/                  # Windows Service installer with strict NTFS ACLs
-├── dev/                          # Loopback-only Podman/Docker PG 17 & MSSQL 2022 + loadsim guide
+├── dev/                          # Loopback-only Podman/Docker PG 17 & MSSQL 2025 + loadsim guide
 ├── docs/                         # Developer, architecture, security, API, storage & ops docs
 ├── server/
 │   ├── cmd/

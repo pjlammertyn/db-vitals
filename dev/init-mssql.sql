@@ -1,19 +1,19 @@
 -- SPDX-License-Identifier: MPL-2.0
--- Least-privilege logins and test database for local SQL Server testing (docs/collectors.md).
--- Run after the mssql container becomes healthy:
+-- Least-privilege logins and Northwind sample database for local SQL Server testing (docs/collectors.md).
+-- Executed automatically by the mssql-init container in dev/compose.yml, or manually via:
 --   podman exec dbvitals-mssql /opt/mssql-tools18/bin/sqlcmd \
---     -S 127.0.0.1 -U sa -P 'DevOnly!Pass123' -No -i /opt/db-vitals-init/init-mssql.sql
+--     -S 127.0.0.1 -U sa -P 'DevOnly!Pass123' -C -i /opt/db-vitals-init/init-mssql.sql
 --
 --   dbvitals_ro  : read-only monitoring login (NO sysadmin, NO db_owner, NO ALTER ANY EVENT SESSION)
---   dbvitals_sim : load-simulator login scoped strictly to dbvitals_test (NO sysadmin)
+--   dbvitals_sim : load-simulator login scoped strictly to Northwind (NO sysadmin)
 
-IF DB_ID(N'dbvitals_test') IS NULL
+IF DB_ID(N'Northwind') IS NULL
 BEGIN
-    CREATE DATABASE [dbvitals_test];
+    CREATE DATABASE [Northwind];
 END
 GO
 
-ALTER DATABASE [dbvitals_test] SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);
+ALTER DATABASE [Northwind] SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'dbvitals_ro')
@@ -40,7 +40,7 @@ END
 ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [dbvitals_ro];
 GO
 
-USE [dbvitals_test];
+USE [Northwind];
 GO
 IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'dbvitals_ro')
 BEGIN

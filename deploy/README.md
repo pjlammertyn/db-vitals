@@ -93,4 +93,4 @@ Build `db-vitals-server.exe` (pure Go, `CGO_ENABLED=0`), copy it to `C:\Program 
 
 Store secret files inside `C:\ProgramData\DBVitals\secrets` (restricted to `SYSTEM`, `Administrators`, and `NT SERVICE\DBVitalsServer`), configure machine or service environment variables (`DB_VITALS_AUTH_TOKEN_FILE`, `DB_VITALS_DATA_KEY_FILE`, target `*_DSN_FILE`), then start with `Start-Service DBVitalsServer`.
 
-> For local loopback-only PostgreSQL 19 & SQL Server 2022 test containers and `db-vitals-loadsim`, see [`dev/README.md`](../dev/README.md).
+> For local loopback-only PostgreSQL 19 & SQL Server 2025 Express test containers and `db-vitals-loadsim`, see [`dev/README.md`](../dev/README.md).

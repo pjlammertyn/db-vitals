@@ -28,4 +28,4 @@ Security is built into every layer: fail-closed remote startup (TLS + auth/mTLS 
 
 ## Deployment & Local Testing
 - Production manifests (Podman Quadlet, Linux systemd, Windows Service, hardened `Containerfile`): [`deploy/README.md`](./deploy/README.md).
-- Local loopback PostgreSQL 17 & SQL Server 2022 Podman containers + realistic load simulator (`db-vitals-loadsim`): [`dev/README.md`](./dev/README.md).
+- Local loopback PostgreSQL 17 & SQL Server 2025 Express Podman containers + realistic load simulator (`db-vitals-loadsim`): [`dev/README.md`](./dev/README.md).
