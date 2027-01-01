@@ -72,12 +72,13 @@ func enforcePGReadOnlyDSN(dsn, tlsMode string) (string, error) {
 		q := u.Query()
 		for k := range q {
 			kl := strings.ToLower(k)
-			if kl == "sslmode" || kl == "default_transaction_read_only" {
+			if kl == "sslmode" || kl == "default_transaction_read_only" || kl == "application_name" {
 				q.Del(k)
 			}
 		}
 		q.Set("sslmode", sslMode)
 		q.Set("default_transaction_read_only", "on")
+		q.Set("application_name", CollectorAppName)
 		u.RawQuery = q.Encode()
 		return u.String(), nil
 	}
@@ -88,8 +89,9 @@ func enforcePGReadOnlyDSN(dsn, tlsMode string) (string, error) {
 	cleaned := stripPGKeywordPairs(dsn, map[string]bool{
 		"sslmode":                       true,
 		"default_transaction_read_only": true,
+		"application_name":              true,
 	})
-	enforced := strings.TrimSpace(cleaned) + " default_transaction_read_only=on sslmode=" + sslMode
+	enforced := strings.TrimSpace(cleaned) + " default_transaction_read_only=on sslmode=" + sslMode + " application_name=" + CollectorAppName
 	if _, err := pgx.ParseConfig(enforced); err != nil {
 		return "", fmt.Errorf("failed to enforce PostgreSQL read-only/TLS settings: %w", err)
 	}
@@ -241,6 +243,12 @@ func (p *PostgresDriver) RunCollector(ctx context.Context, name string, redact b
 		return p.collectQueryStats(ctx, conn, now, redact)
 	case "database_space":
 		return p.collectDatabaseSpace(ctx, conn, now)
+	case "table_growth":
+		return p.collectTableGrowth(ctx, conn, now)
+	case "schema_objects":
+		return p.collectSchemaObjects(ctx, conn)
+	case "index_usage_history":
+		return p.collectIndexUsageHistory(ctx, conn, now)
 	case "hadr_status":
 		return p.collectHADR(ctx, conn, now)
 	case "server_config":
@@ -292,15 +300,36 @@ func (p *PostgresDriver) collectASH(ctx context.Context, conn *pgx.Conn, now int
 
 func (p *PostgresDriver) collectOverview(ctx context.Context, conn *pgx.Conn, now int64) (CollectorResult, error) {
 	snap := storage.Snapshot{TargetID: p.target.ID, TsMs: now, PayloadJSON: "{}"}
-	_ = conn.QueryRow(ctx, sqlPGOverviewActivity).Scan(&snap.ActiveSessions, &snap.BlockedCount, &snap.MaxBlockSec)
+	var selfActive, totalConns, selfConns int
+	_ = conn.QueryRow(ctx, sqlPGOverviewActivity).Scan(&snap.ActiveSessions, &snap.BlockedCount, &snap.MaxBlockSec, &selfActive, &totalConns, &selfConns)
 
-	var xacts int64
-	var hitRatio, tempMB float64
-	_ = conn.QueryRow(ctx, sqlPGOverviewDatabase).Scan(&xacts, &hitRatio, &tempMB)
-	snap.BufferHitRatio = &hitRatio
+	var xacts, blksRead int64
+	var hitRatio, tempMB, blkReadTimeMs, blkWriteTimeMs float64
+	_ = conn.QueryRow(ctx, sqlPGOverviewDatabase).Scan(&xacts, &hitRatio, &tempMB, &blksRead, &blkReadTimeMs, &blkWriteTimeMs)
+	hitClamped := clampPct(hitRatio)
+	snap.BufferHitRatio = &hitClamped
 	snap.TempDBUsedMB = &tempMB
 	if d, dt, ok := p.deltas.Delta("pg:xacts", xacts, now); ok && dt > 0 {
 		snap.BatchReqSec = float64(d) / dt
+	}
+
+	payload := map[string]any{
+		"self_active_sessions": selfActive,
+		"total_connections":    totalConns,
+		"self_connections":     selfConns,
+	}
+	dBlksRead, dtRead, okBlks := p.deltas.Delta("pg:blks_read", blksRead, now)
+	dReadUs, _, okReadTime := p.deltas.Delta("pg:blk_read_ms", int64(blkReadTimeMs*1000), now)
+	_, _, _ = p.deltas.Delta("pg:blk_write_ms", int64(blkWriteTimeMs*1000), now)
+	if okBlks && dtRead > 0 {
+		payload["read_iops"] = float64(dBlksRead) / dtRead
+		payload["read_mb_s"] = float64(dBlksRead*8192) / (1024 * 1024 * dtRead)
+		if okReadTime && dBlksRead > 0 && dReadUs >= 0 {
+			snap.IOReadStallMs = (float64(dReadUs) / 1000.0) / float64(dBlksRead)
+		}
+	}
+	if b, err := json.Marshal(payload); err == nil {
+		snap.PayloadJSON = string(b)
 	}
 	if _, err := p.store.InsertSnapshot(ctx, snap); err != nil {
 		return CollectorResult{}, err
@@ -889,4 +918,119 @@ func (p *PostgresDriver) FetchFragmentation(ctx context.Context) ([]Fragmentatio
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+func (p *PostgresDriver) collectTableGrowth(ctx context.Context, conn *pgx.Conn, now int64) (CollectorResult, error) {
+	rows, err := conn.Query(ctx, sqlPGTableGrowth)
+	if err != nil {
+		return CollectorResult{}, err
+	}
+	defer rows.Close()
+	var out []storage.TableGrowthRow
+	for rows.Next() {
+		var r storage.TableGrowthRow
+		r.TsMs = now
+		if err := rows.Scan(&r.DatabaseName, &r.SchemaName, &r.TableName, &r.RowCount, &r.ReservedMB, &r.DataMB, &r.IndexMB, &r.UnusedMB); err != nil {
+			continue
+		}
+		key := "pg:tg:" + r.DatabaseName + "." + r.SchemaName + "." + r.TableName
+		if d, _, ok := p.deltas.Delta(key+":rows", r.RowCount, now); ok {
+			r.RowsDelta = d
+		}
+		resMilli := int64(r.ReservedMB * 1000)
+		if d, _, ok := p.deltas.Delta(key+":res_mb", resMilli, now); ok {
+			r.ReservedMBDelta = float64(d) / 1000.0
+		}
+		out = append(out, r)
+	}
+	if len(out) > 0 {
+		if err := storage.AppendStream(p.store.Parquet, p.target.ID, "table_growth", out, func(r storage.TableGrowthRow) int64 { return r.TsMs }); err != nil {
+			return CollectorResult{}, err
+		}
+	}
+	return CollectorResult{RowsCollected: len(out)}, rows.Err()
+}
+
+func (p *PostgresDriver) collectSchemaObjects(ctx context.Context, conn *pgx.Conn) (CollectorResult, error) {
+	rows, err := conn.Query(ctx, sqlPGSchemaObjects)
+	if err != nil {
+		return CollectorResult{}, err
+	}
+	defer rows.Close()
+	seen := make(map[string]bool)
+	var items []storage.ConfigSnapshot
+	for rows.Next() {
+		var dbName, schemaName, objType, objName, fp string
+		if err := rows.Scan(&dbName, &schemaName, &objType, &objName, &fp); err != nil {
+			continue
+		}
+		entity := dbName + "." + schemaName
+		key := objType + ":" + objName
+		seen[entity+"|"+key] = true
+		items = append(items, storage.ConfigSnapshot{
+			TargetID:    p.target.ID,
+			Scope:       "schema_object",
+			EntityName:  entity,
+			ConfigKey:   key,
+			ConfigValue: fp,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return CollectorResult{}, err
+	}
+	if prev, err := p.store.ListLatestConfigSnapshots(ctx, p.target.ID); err == nil {
+		for _, prevItem := range prev {
+			if prevItem.Scope != "schema_object" || prevItem.ConfigValue == "DROPPED" {
+				continue
+			}
+			if !seen[prevItem.EntityName+"|"+prevItem.ConfigKey] {
+				items = append(items, storage.ConfigSnapshot{
+					TargetID:    p.target.ID,
+					Scope:       "schema_object",
+					EntityName:  prevItem.EntityName,
+					ConfigKey:   prevItem.ConfigKey,
+					ConfigValue: "DROPPED",
+				})
+			}
+		}
+	}
+	if len(items) > 0 {
+		if _, err := p.store.InsertConfigSnapshots(ctx, p.target.ID, "schema_object", items); err != nil {
+			return CollectorResult{}, err
+		}
+	}
+	return CollectorResult{RowsCollected: len(seen)}, nil
+}
+
+func (p *PostgresDriver) collectIndexUsageHistory(ctx context.Context, conn *pgx.Conn, now int64) (CollectorResult, error) {
+	rows, err := conn.Query(ctx, sqlPGIndexUsageHistory)
+	if err != nil {
+		return CollectorResult{}, err
+	}
+	defer rows.Close()
+	var out []storage.IndexUsageRow
+	for rows.Next() {
+		var r storage.IndexUsageRow
+		var idxScan, tupRead, tupFetch int64
+		r.TsMs = now
+		if err := rows.Scan(&r.DatabaseName, &r.SchemaName, &r.TableName, &r.IndexName, &idxScan, &tupRead, &tupFetch, &r.SizeMB); err != nil {
+			continue
+		}
+		r.TotalReads = idxScan
+		key := "pg:iu:" + r.DatabaseName + "." + r.SchemaName + "." + r.TableName + "." + r.IndexName
+		if d, _, ok := p.deltas.Delta(key+":scans", idxScan, now); ok {
+			r.ScansDelta = d
+			r.ReadsDelta = d
+		}
+		if d, _, ok := p.deltas.Delta(key+":fetch", tupFetch, now); ok {
+			r.LookupsDelta = d
+		}
+		out = append(out, r)
+	}
+	if len(out) > 0 {
+		if err := storage.AppendStream(p.store.Parquet, p.target.ID, "index_usage_history", out, func(r storage.IndexUsageRow) int64 { return r.TsMs }); err != nil {
+			return CollectorResult{}, err
+		}
+	}
+	return CollectorResult{RowsCollected: len(out)}, rows.Err()
 }

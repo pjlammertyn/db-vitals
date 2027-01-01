@@ -29,7 +29,7 @@ The frontend is a static, Light DOM Web Component application built with `lit` a
 | Workspace | Component | Purpose |
 | --- | --- | --- |
 | 1. Fleet | `<fleet-heatmap>` | Multi-DB fleet health cards, alarm counts, CPU/Mem/Blocking overview. |
-| 2. Overview | `<arch-map>` | 8-panel animated SVG architecture diagram (`clients`, `cpu`, `memory`, `blocking`, `background`, `io`, `system`, `services`) with click-to-drilldown. |
+| 2. Overview | `<arch-map>` | 4-column interactive data-flow diagram (`Clients & Locks` → `SQL Engine & CPU` → `Memory & Buffers` → `Storage, Log & TempDB`) with animated directional flow pipes, inline sparklines, radial CPU donut gauge, per-file I/O stall bars, automatic bottleneck spotlight, `db-vitals` self-impact verification strip (CPU %, req/s %, ASH sessions %, logical reads %, blocking count, poll cost), and click-to-drilldown in both Live and Playback modes. |
 | 3. Activity & ASH | `<ash-explorer>` | 1s ASH 7-dimension cross-filtering (`wait_category`, `wait_event`, `sql_hash`, `database_name`, `login_name`, `app_name`, `host_name`) + Active Sessions tab. |
 | 4. Waits & Perfmon | `<waits-perfmon>` | Wait deltas with poison-wait badges & benign toggle + Perfmon counters. |
 | 5. Queries & Plans | `<query-analytics>` | Plan Cache / Procedures / Query Store / `pg_stat_statements`, sorting, regression filter, Fetch Plan, Copy Repro Script, `.sqlplan`/`.json` download. |

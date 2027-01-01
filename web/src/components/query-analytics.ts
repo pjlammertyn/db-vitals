@@ -3,6 +3,7 @@ import { customElement, state } from 'lit/decorators.js';
 import { SignalWatcher } from '@lit-labs/signals';
 import { activeTargetId, timeRange } from '../state/store';
 import { apiFetch, downloadWithAuth } from '../api/client';
+import type { DataTableColumn } from './dv-data-table-helper';
 
 @customElement('query-analytics')
 export class QueryAnalytics extends SignalWatcher(LitElement) {
@@ -22,6 +23,24 @@ export class QueryAnalytics extends SignalWatcher(LitElement) {
   override connectedCallback() {
     super.connectedCallback();
     void this.load();
+  }
+
+  private columns(): DataTableColumn<Record<string, unknown>>[] {
+    return [
+      {
+        id: 'sql_hash',
+        label: 'SQL Hash',
+        defaultWidth: 140,
+        render: (q) => html`<span class="detail-hash">${String(q['sql_hash'] ?? '').slice(0, 12)}</span>`,
+        title: (q) => String(q['sql_hash'] ?? ''),
+      },
+      { id: 'database_name', label: 'Database', defaultWidth: 140 },
+      { id: 'exec_count_delta', label: 'Execs', defaultWidth: 100, type: 'number', align: 'end', render: (q) => String(q['exec_count_delta'] ?? 0) },
+      { id: 'total_duration_ms', label: 'Duration ms', defaultWidth: 120, type: 'number', align: 'end', render: (q) => Number(q['total_duration_ms'] ?? 0).toFixed(1) },
+      { id: 'total_cpu_ms', label: 'CPU ms', defaultWidth: 110, type: 'number', align: 'end', render: (q) => Number(q['total_cpu_ms'] ?? 0).toFixed(1) },
+      { id: 'total_logical_reads', label: 'Reads', defaultWidth: 115, type: 'number', align: 'end', render: (q) => String(q['total_logical_reads'] ?? 0) },
+      { id: 'total_spills', label: 'Spills', defaultWidth: 95, type: 'number', align: 'end', render: (q) => String(q['total_spills'] ?? 0) },
+    ];
   }
 
   private async load() {
@@ -98,26 +117,19 @@ export class QueryAnalytics extends SignalWatcher(LitElement) {
           <label><input type="checkbox" .checked=${this.regressionsOnly} @change=${(e: Event) => { this.regressionsOnly = (e.target as HTMLInputElement).checked; void this.load(); }} /> Regressions only</label>
           <button class="btn" type="button" @click=${() => void this.load()}>Refresh</button>
         </div>
-        <div class="table-wrapper" tabindex="0" role="region" aria-label="Top queries">
-          <table>
-            <thead><tr><th>SQL Hash</th><th>Database</th><th>Execs</th><th>Duration ms</th><th>CPU ms</th><th>Reads</th><th>Spills</th></tr></thead>
-            <tbody>
-              ${this.queries.map(
-                (q) => html`
-                  <tr style="cursor:pointer" @click=${() => void this.inspect(String(q['sql_hash'] ?? ''))}>
-                    <td>${String(q['sql_hash'] ?? '').slice(0, 12)}</td>
-                    <td>${String(q['database_name'] ?? '')}</td>
-                    <td>${String(q['exec_count_delta'] ?? 0)}</td>
-                    <td>${Number(q['total_duration_ms'] ?? 0).toFixed(1)}</td>
-                    <td>${Number(q['total_cpu_ms'] ?? 0).toFixed(1)}</td>
-                    <td>${String(q['total_logical_reads'] ?? 0)}</td>
-                    <td>${String(q['total_spills'] ?? 0)}</td>
-                  </tr>
-                `,
-              )}
-            </tbody>
-          </table>
-        </div>
+        <dv-data-table
+          caption="Top queries"
+          storageKey="top-queries"
+          .columns=${this.columns()}
+          .rows=${this.queries}
+          defaultSortKey="total_duration_ms"
+          defaultSortDir="desc"
+          rowKey="sql_hash"
+          .selectedRowKey=${this.selectedHash}
+          .clickable=${true}
+          emptyText="No queries recorded for this source and time window."
+          @dv-row-activate=${(e: CustomEvent<{ row: Record<string, unknown> }>) => void this.inspect(String(e.detail.row['sql_hash'] ?? ''))}
+        ></dv-data-table>
       </div>
 
       ${this.selectedHash

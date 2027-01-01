@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // Pure-Go SQLite driver (CGO_ENABLED=0).
@@ -54,6 +55,10 @@ func Open(dataDir string, cipher *security.Cipher) (*Store, error) {
 	if _, err := db.Exec(schemaDDL); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("init schema: %w", err)
+	}
+	if err := migrateConfigSnapshotsScope(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate config_snapshots: %w", err)
 	}
 
 	for _, suffix := range []string{"", "-wal", "-shm"} {
@@ -103,6 +108,45 @@ func (s *Store) Close() error {
 		}
 	}
 	return firstErr
+}
+
+func migrateConfigSnapshotsScope(db *sql.DB) error {
+	var ddl string
+	err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'config_snapshots'`).Scan(&ddl)
+	if err != nil || strings.Contains(ddl, "'schema_object'") {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmts := []string{
+		`CREATE TABLE config_snapshots_new (
+			id              INTEGER PRIMARY KEY AUTOINCREMENT,
+			target_id       TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+			ts_ms           INTEGER NOT NULL,
+			scope           TEXT NOT NULL CHECK (scope IN (
+								'server_config', 'database_config', 'trace_flags',
+								'server_properties', 'pg_settings', 'schema_object'
+							)),
+			entity_name     TEXT NOT NULL DEFAULT '',
+			config_key      TEXT NOT NULL,
+			config_value    TEXT NOT NULL,
+			prev_value      TEXT
+		)`,
+		`INSERT INTO config_snapshots_new (id, target_id, ts_ms, scope, entity_name, config_key, config_value, prev_value)
+		 SELECT id, target_id, ts_ms, scope, entity_name, config_key, config_value, prev_value FROM config_snapshots`,
+		`DROP TABLE config_snapshots`,
+		`ALTER TABLE config_snapshots_new RENAME TO config_snapshots`,
+		`CREATE INDEX IF NOT EXISTS idx_config_snapshots_lookup ON config_snapshots(target_id, scope, ts_ms DESC)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) seedDefaultAlarmTemplate(ctx context.Context) error {
@@ -341,7 +385,7 @@ CREATE TABLE IF NOT EXISTS config_snapshots (
     ts_ms           INTEGER NOT NULL,
     scope           TEXT NOT NULL CHECK (scope IN (
                         'server_config', 'database_config', 'trace_flags',
-                        'server_properties', 'pg_settings'
+                        'server_properties', 'pg_settings', 'schema_object'
                     )),
     entity_name     TEXT NOT NULL DEFAULT '',
     config_key      TEXT NOT NULL,

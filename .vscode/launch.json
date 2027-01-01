@@ -11,7 +11,8 @@
       "args": [
         "--addr=127.0.0.1:8080",
         "--allowed-origin=http://127.0.0.1:5173",
-        "--data-dir=../.devdata"
+        "--data-dir=../.devdata",
+        "--config-file=../dev/targets.toml"
       ],
       "envFile": "${workspaceFolder}/.env",
       "preLaunchTask": "dev: prepare server"
@@ -27,6 +28,7 @@
         "--addr=127.0.0.1:8080",
         "--allowed-origin=http://127.0.0.1:5173",
         "--data-dir=../.devdata",
+        "--config-file=../dev/targets.toml",
         "--mcp-enabled",
         "--mcp-addr=127.0.0.1:8081"
       ],

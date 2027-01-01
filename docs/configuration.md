@@ -2,7 +2,7 @@
 
 # Configuration Reference
 
-All CLI flags, environment variables, `*_FILE` secret resolution rules, fail-closed startup invariants, and bootstrap JSON config format for `db-vitals-server` and `db-vitals-loadsim` are implemented in [`server/internal/config/config.go`](../server/internal/config/config.go).
+All CLI flags, environment variables, `*_FILE` secret resolution rules, fail-closed startup invariants, and bootstrap TOML/JSON config format for `db-vitals-server` and `db-vitals-loadsim` are implemented in [`server/internal/config/config.go`](../server/internal/config/config.go).
 
 ---
 
@@ -15,7 +15,7 @@ All CLI flags, environment variables, `*_FILE` secret resolution rules, fail-clo
 | `--data-dir` | `"./data"` | Directory for SQLite DB and Parquet history (enforced `0700`). |
 | `--audit-log` | `"<data-dir>/audit.jsonl"` | Append-only JSONL security audit log path (enforced `0600`). |
 | `--data-key-env` | `""` | Env var name holding a 32-byte key (raw or base64) for AES-256-GCM at-rest encryption (e.g. `DB_VITALS_DATA_KEY`). |
-| `--config-file` | `""` | Optional non-secret JSON bootstrap file for groups, targets, and schedules. |
+| `--config-file` | `""` | Optional non-secret TOML (`.toml`) or JSON (`.json`) bootstrap file for groups, targets, and schedules. |
 | `--retention-days` | `90` | Days to retain Parquet history, rollups, and operational events (`1..3650`). |
 | `--allow-remote` | `false` | Permit non-loopback bind (requires TLS + auth/mTLS + exact `--allowed-origin`). |
 | `--auth-token` | `""` | Bearer token `>= 32` bytes. Prefer `DB_VITALS_AUTH_TOKEN` or `DB_VITALS_AUTH_TOKEN_FILE`. |
@@ -59,36 +59,46 @@ Reserved names (`DB_VITALS_AUTH_TOKEN`, `DB_VITALS_DATA_KEY`) and names ending i
 - Existing `--data-dir` with group or world access bits (`mode & 0o077 != 0`).
 - `--data-key-env` set but empty or not exactly 32 raw bytes / base64 encoding 32 bytes.
 - `--redact-literals=false` without `--unsafe-allow-raw-literals`, or `--redact-literals=true` combined with `--unsafe-allow-raw-literals`.
-- `--config-file` containing forbidden secret keys (`"password"`, `"dsn":`, `"secret":`, `"auth_token"`) or unknown JSON fields.
+- `--config-file` containing forbidden secret keys (`password`, `dsn`, `secret`, `auth_token`, `private_key`), unknown TOML/JSON fields, or invalid target/group fields (`dsn_env_var` prefix, engine, `tls_mode`, `platform`, `poll_interval_s`).
 
 ---
 
 ## 4. Non-Secret Bootstrap Config (`--config-file`)
 
-Pass `--config-file /etc/db-vitals/bootstrap.json` to seed groups, targets, and schedules idempotently on startup (see [deploy/systemd/bootstrap.json.example](../deploy/systemd/bootstrap.json.example)):
+Pass `--config-file /etc/db-vitals/bootstrap.toml` (TOML, recommended) or a legacy `.json` file to seed groups, targets, and schedules idempotently on startup (see [dev/targets.toml](../dev/targets.toml), [deploy/systemd/bootstrap.toml.example](../deploy/systemd/bootstrap.toml.example), and [deploy/systemd/bootstrap.json.example](../deploy/systemd/bootstrap.json.example)):
 
-```json
-{
-  "groups": [
-    { "id": "prod", "name": "Production", "description": "Monitored production DBs" }
-  ],
-  "targets": [
-    {
-      "id": "prod-pg-01",
-      "group_id": "prod",
-      "name": "Prod PostgreSQL Primary",
-      "engine": "postgres",
-      "platform": "onprem",
-      "dsn_env_var": "DB_VITALS_TARGET_PG_DSN",
-      "tls_mode": "verify-full",
-      "host_telemetry_kind": "none",
-      "poll_interval_s": 5,
-      "enabled": true
-    }
-  ],
-  "schedules": []
-}
+```toml
+[[groups]]
+id = "prod"
+name = "Production"
+description = "Monitored production DBs"
+
+[[targets]]
+id = "prod-pg-01"
+group_id = "prod"
+name = "Prod PostgreSQL Primary"
+engine = "postgres"
+platform = "onprem"
+dsn_env_var = "DB_VITALS_TARGET_PG_DSN"
+tls_mode = "verify-full"
+host_telemetry_kind = "none"
+poll_interval_s = 5
+enabled = true
+
+[[targets]]
+id = "prod-mssql-01"
+group_id = "prod"
+name = "Prod SQL Server Primary"
+engine = "mssql"
+platform = "onprem"
+dsn_env_var = "DB_VITALS_TARGET_MSSQL_DSN"
+tls_mode = "verify-full"
+host_telemetry_kind = "none"
+poll_interval_s = 5
+enabled = true
 ```
+
+JSON files with the same schema remain supported for backwards compatibility. TOML files are detected by the `.toml` extension; comments mentioning words like `password` or `dsn` are ignored, while parsed secret keys and unknown fields fail closed.
 
 ---
 

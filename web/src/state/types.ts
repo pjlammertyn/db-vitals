@@ -68,6 +68,173 @@ export interface Snapshot {
   payloadJson?: string;
 }
 
+export interface SessionSample {
+  ts_ms: number;
+  session_id: number;
+  blocking_pid: number;
+  sql_hash: string;
+  wait_category: string;
+  wait_event: string;
+  database_name: string;
+  login_name: string;
+  app_name: string;
+  host_name: string;
+  duration_ms: number;
+  cpu_ms: number;
+  logical_reads: number;
+  tempdb_mb: number;
+  mem_grant_kb: number;
+  sample_count?: number;
+  first_seen_ms?: number;
+}
+
+export interface SessionQuerySummary {
+  sql_hash: string;
+  sql_text: string;
+  database_name: string;
+  sample_count: number;
+  first_seen_ms: number;
+  last_seen_ms: number;
+  max_duration_ms: number;
+  total_cpu_ms: number;
+  max_cpu_ms: number;
+  max_logical_reads: number;
+  max_mem_grant_kb: number;
+  max_tempdb_mb: number;
+  top_wait_event: string;
+  blocked_samples: number;
+}
+
+export interface SessionHistorySummary {
+  session_id: number;
+  from_ms: number;
+  to_ms: number;
+  total_samples: number;
+  distinct_sql: number;
+  blocked_samples: number;
+  first_seen_ms: number;
+  last_seen_ms: number;
+  wait_breakdown: Record<string, number>;
+}
+
+export interface SessionHistoryResponse {
+  summary: SessionHistorySummary;
+  queries: SessionQuerySummary[];
+  samples: SessionSample[];
+}
+
+export interface TableGrowthRow {
+  ts_ms: number;
+  database_name: string;
+  schema_name: string;
+  table_name: string;
+  row_count: number;
+  reserved_mb: number;
+  data_mb: number;
+  index_mb: number;
+  unused_mb: number;
+  rows_delta: number;
+  reserved_mb_delta: number;
+}
+
+export interface IndexUsageRow {
+  ts_ms: number;
+  database_name: string;
+  schema_name: string;
+  table_name: string;
+  index_name: string;
+  reads_delta: number;
+  writes_delta: number;
+  seeks_delta: number;
+  scans_delta: number;
+  lookups_delta: number;
+  total_reads: number;
+  total_writes: number;
+  size_mb: number;
+}
+
+export interface HistoryPoint {
+  ts_ms: number;
+  cpu_pct: number;
+  mem_used_pct: number;
+  active_sessions: number;
+  blocked_count: number;
+  max_block_sec: number;
+  io_read_stall_ms: number;
+  io_write_stall_ms: number;
+  batch_req_sec: number;
+}
+
+export interface ObserverImpact {
+  window_s: number;
+  collector_runs: number;
+  total_collector_ms: number;
+  avg_collector_ms: number;
+  slowest_collector: string;
+  slowest_collector_ms: number;
+  collector_queries_sec: number;
+  collector_time_pct_core: number;
+  self_active_sessions: number;
+  total_active_sessions: number;
+  self_ash_count: number;
+  total_ash_count: number;
+  self_blocking_count: number;
+  sessions_pct_of_total: number;
+  cpu_pct_of_total: number;
+  requests_pct_of_total: number;
+  logical_reads_pct: number;
+  idle_target: boolean;
+  verdict: 'negligible' | 'low' | 'moderate' | 'elevated';
+}
+
+export interface OverviewWaitSummary {
+  wait_category: string;
+  wait_time_ms: number;
+  pct: number;
+}
+
+export interface OverviewFileSummary {
+  database_name: string;
+  file_id: number;
+  file_type: string;
+  physical_name: string;
+  avg_read_stall_ms: number;
+  avg_write_stall_ms: number;
+  max_stall_ms: number;
+  total_ops: number;
+  size_mb: number;
+}
+
+export interface OverviewPayload {
+  target_id: string;
+  ts_ms: number;
+  snapshot: Record<string, unknown> | null;
+  history: HistoryPoint[];
+  top_waits: OverviewWaitSummary[];
+  top_files: OverviewFileSummary[];
+  tempdb: Record<string, unknown> | null;
+  observer_impact: ObserverImpact;
+}
+
+export interface PlaybackPayload {
+  target_id: string;
+  ts_ms: number;
+  snapshot: Record<string, unknown> | null;
+  alarms: Alarm[];
+  waits: Record<string, unknown>[];
+  file_io: Record<string, unknown>[];
+  tempdb: Record<string, unknown>[];
+  memory_grants: Record<string, unknown>[];
+  ash_count: number;
+  sessions: SessionSample[];
+  running_queries: SessionQuerySummary[];
+  blocking: SessionSample[];
+  history?: HistoryPoint[];
+  top_waits?: OverviewWaitSummary[];
+  top_files?: OverviewFileSummary[];
+  observer_impact?: ObserverImpact;
+}
+
 export interface Alarm {
   id: number;
   target_id: string;

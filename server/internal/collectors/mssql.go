@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "github.com/microsoft/go-mssqldb"
@@ -40,12 +41,25 @@ func isMSSQLCheckDBErrorLine(text string) bool {
 	return (err1 == nil && alloc > 0) || (err2 == nil && cons > 0)
 }
 
+type mssqlLastIO struct {
+	tsMs         int64
+	readStallMs  float64
+	writeStallMs float64
+	readIOPS     float64
+	writeIOPS    float64
+	readMBps     float64
+	writeMBps    float64
+}
+
 // MSSQLDriver implements strictly read-only SQL Server collection.
 type MSSQLDriver struct {
 	target        storage.Target
 	store         *storage.Store
 	deltas        *DeltaTracker
 	hostAllowlist []string
+
+	ioMu   sync.Mutex
+	lastIO mssqlLastIO
 }
 
 func NewMSSQLDriver(target storage.Target, store *storage.Store) *MSSQLDriver {
@@ -93,13 +107,14 @@ func enforceMSSQLReadOnlyDSN(dsn, tlsMode string) (string, error) {
 		q := u.Query()
 		for k := range q {
 			switch strings.ToLower(k) {
-			case "applicationintent", "encrypt", "trustservercertificate":
+			case "applicationintent", "encrypt", "trustservercertificate", "app name", "application name":
 				q.Del(k)
 			}
 		}
 		q.Set("ApplicationIntent", "ReadOnly")
 		q.Set("encrypt", "true")
 		q.Set("TrustServerCertificate", trustCert)
+		q.Set("app name", CollectorAppName)
 		u.RawQuery = q.Encode()
 		return u.String(), nil
 	}
@@ -107,7 +122,7 @@ func enforceMSSQLReadOnlyDSN(dsn, tlsMode string) (string, error) {
 		return "", errors.New("invalid MSSQL connection string")
 	}
 	segments := strings.Split(dsn, ";")
-	kept := make([]string, 0, len(segments)+3)
+	kept := make([]string, 0, len(segments)+4)
 	for _, seg := range segments {
 		trimmed := strings.TrimSpace(seg)
 		if trimmed == "" {
@@ -118,13 +133,13 @@ func enforceMSSQLReadOnlyDSN(dsn, tlsMode string) (string, error) {
 			key = strings.TrimSpace(key[:eq])
 		}
 		switch key {
-		case "applicationintent", "encrypt", "trustservercertificate":
+		case "applicationintent", "encrypt", "trustservercertificate", "app name", "application name":
 			continue
 		default:
 			kept = append(kept, trimmed)
 		}
 	}
-	kept = append(kept, "ApplicationIntent=ReadOnly", "encrypt=true", "TrustServerCertificate="+trustCert)
+	kept = append(kept, "ApplicationIntent=ReadOnly", "encrypt=true", "TrustServerCertificate="+trustCert, "app name="+CollectorAppName)
 	return strings.Join(kept, ";"), nil
 }
 
@@ -245,6 +260,12 @@ func (m *MSSQLDriver) RunCollector(ctx context.Context, name string, redact bool
 		return m.collectDeadlocks(ctx, db, now, redact)
 	case "database_space":
 		return m.collectDatabaseSpace(ctx, db, now)
+	case "table_growth":
+		return m.collectTableGrowth(ctx, db, now)
+	case "schema_objects":
+		return m.collectSchemaObjects(ctx, db)
+	case "index_usage_history":
+		return m.collectIndexUsageHistory(ctx, db, now)
 	case "hadr_status":
 		return m.collectHADR(ctx, db, now)
 	case "support_services":
@@ -306,16 +327,35 @@ func (m *MSSQLDriver) collectASH(ctx context.Context, db *sql.DB, now int64, red
 
 func (m *MSSQLDriver) collectOverview(ctx context.Context, db *sql.DB, now int64) (CollectorResult, error) {
 	snap := storage.Snapshot{TargetID: m.target.ID, TsMs: now, PayloadJSON: "{}"}
-	var active, blocked int
+	var active, blocked, selfActive int
 	var maxBlock float64
-	_ = db.QueryRowContext(ctx, sqlMSSQLOverviewRequests).Scan(&active, &blocked, &maxBlock)
+	_ = db.QueryRowContext(ctx, sqlMSSQLOverviewRequests).Scan(&active, &blocked, &maxBlock, &selfActive)
 	snap.ActiveSessions = active
 	snap.BlockedCount = blocked
 	snap.MaxBlockSec = maxBlock
 
+	payload := map[string]any{
+		"self_active_sessions": selfActive,
+	}
+
+	var sqlCPUPct, otherCPUPct float64
+	var cpuCount int
+	if err := db.QueryRowContext(ctx, sqlMSSQLOverviewCPU).Scan(&sqlCPUPct, &otherCPUPct, &cpuCount); err == nil {
+		snap.CPUPct = clampPct(sqlCPUPct)
+		if cpuCount > 0 {
+			payload["cpu_count"] = cpuCount
+		}
+		payload["other_cpu_pct"] = clampPct(otherCPUPct)
+	}
+
 	var totalMem, availMem float64
 	if err := db.QueryRowContext(ctx, sqlMSSQLOverviewMemory).Scan(&totalMem, &availMem); err == nil && totalMem > 0 {
-		snap.MemUsedPct = ((totalMem - availMem) / totalMem) * 100.0
+		snap.MemUsedPct = clampPct(((totalMem - availMem) / totalMem) * 100.0)
+	}
+	var bchr float64
+	if err := db.QueryRowContext(ctx, sqlMSSQLOverviewBCHR).Scan(&bchr); err == nil {
+		val := clampPct(bchr)
+		snap.BufferHitRatio = &val
 	}
 	var ple float64
 	if err := db.QueryRowContext(ctx, sqlMSSQLOverviewPLE).Scan(&ple); err == nil {
@@ -335,15 +375,30 @@ func (m *MSSQLDriver) collectOverview(ctx context.Context, db *sql.DB, now int64
 	if err := db.QueryRowContext(ctx, sqlMSSQLOverviewTempDB).Scan(&tempMB); err == nil {
 		snap.TempDBUsedMB = &tempMB
 	}
+
+	m.ioMu.Lock()
+	lio := m.lastIO
+	m.ioMu.Unlock()
+	if lio.tsMs > 0 && now-lio.tsMs <= 60_000 {
+		snap.IOReadStallMs = lio.readStallMs
+		snap.IOWriteStallMs = lio.writeStallMs
+		payload["read_iops"] = lio.readIOPS
+		payload["write_iops"] = lio.writeIOPS
+		payload["read_mb_s"] = lio.readMBps
+		payload["write_mb_s"] = lio.writeMBps
+	}
+
 	if m.target.Platform == "azure_sql_db" {
 		var cpuPct, dataIOPct, logWritePct, memPct float64
 		if err := db.QueryRowContext(ctx, sqlMSSQLAzureResourceStats).Scan(&cpuPct, &dataIOPct, &logWritePct, &memPct); err == nil {
-			snap.CPUPct = cpuPct
-			snap.MemUsedPct = memPct
-			if b, err := json.Marshal(map[string]float64{"azure_data_io_pct": dataIOPct, "azure_log_write_pct": logWritePct}); err == nil {
-				snap.PayloadJSON = string(b)
-			}
+			snap.CPUPct = clampPct(cpuPct)
+			snap.MemUsedPct = clampPct(memPct)
+			payload["azure_data_io_pct"] = dataIOPct
+			payload["azure_log_write_pct"] = logWritePct
 		}
+	}
+	if b, err := json.Marshal(payload); err == nil {
+		snap.PayloadJSON = string(b)
 	}
 	if _, err := m.store.InsertSnapshot(ctx, snap); err != nil {
 		return CollectorResult{}, err
@@ -391,6 +446,8 @@ func (m *MSSQLDriver) collectFileIO(ctx context.Context, db *sql.DB, now int64) 
 	}
 	defer func() { _ = rows.Close() }()
 	var out []storage.FileIORow
+	var sumReads, sumWrites, sumReadBytes, sumWriteBytes, sumReadStall, sumWriteStall int64
+	var dtSec float64
 	for rows.Next() {
 		var dbName, fType, phys string
 		var fID int32
@@ -400,7 +457,7 @@ func (m *MSSQLDriver) collectFileIO(ctx context.Context, db *sql.DB, now int64) 
 			continue
 		}
 		k := fmt.Sprintf("io:%s:%d", dbName, fID)
-		dr, _, ok := m.deltas.Delta(k+":r", rds, now)
+		dr, dt, ok := m.deltas.Delta(k+":r", rds, now)
 		dw, _, _ := m.deltas.Delta(k+":w", wrs, now)
 		drb, _, _ := m.deltas.Delta(k+":rb", rb, now)
 		dwb, _, _ := m.deltas.Delta(k+":wb", wb, now)
@@ -409,11 +466,38 @@ func (m *MSSQLDriver) collectFileIO(ctx context.Context, db *sql.DB, now int64) 
 		if !ok {
 			continue
 		}
+		if dt > dtSec {
+			dtSec = dt
+		}
+		sumReads += dr
+		sumWrites += dw
+		sumReadBytes += drb
+		sumWriteBytes += dwb
+		sumReadStall += drs
+		sumWriteStall += dws
 		out = append(out, storage.FileIORow{
 			TsMs: now, DatabaseName: dbName, FileID: fID, FileType: fType, PhysicalName: phys,
 			ReadsDelta: dr, WritesDelta: dw, ReadBytesDelta: drb, WriteBytesDelta: dwb,
 			ReadStallMsDelta: float64(drs), WriteStallMsDelta: float64(dws), SizeMB: sz,
 		})
+	}
+	if dtSec > 0 {
+		lio := mssqlLastIO{
+			tsMs:      now,
+			readIOPS:  float64(sumReads) / dtSec,
+			writeIOPS: float64(sumWrites) / dtSec,
+			readMBps:  float64(sumReadBytes) / (1024 * 1024 * dtSec),
+			writeMBps: float64(sumWriteBytes) / (1024 * 1024 * dtSec),
+		}
+		if sumReads > 0 {
+			lio.readStallMs = float64(sumReadStall) / float64(sumReads)
+		}
+		if sumWrites > 0 {
+			lio.writeStallMs = float64(sumWriteStall) / float64(sumWrites)
+		}
+		m.ioMu.Lock()
+		m.lastIO = lio
+		m.ioMu.Unlock()
 	}
 	if err := storage.AppendStream(m.store.Parquet, m.target.ID, "file_io_stats", out, func(r storage.FileIORow) int64 { return r.TsMs }); err != nil {
 		return CollectorResult{}, err
@@ -1404,4 +1488,128 @@ func (m *MSSQLDriver) FetchFragmentation(ctx context.Context) ([]FragmentationRo
 		return nil, errors.New("fragmentation scan failed")
 	}
 	return out, rows.Err()
+}
+
+func (m *MSSQLDriver) collectTableGrowth(ctx context.Context, db *sql.DB, now int64) (CollectorResult, error) {
+	rows, err := db.QueryContext(ctx, sqlMSSQLTableGrowth)
+	if err != nil {
+		return CollectorResult{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []storage.TableGrowthRow
+	for rows.Next() {
+		var r storage.TableGrowthRow
+		r.TsMs = now
+		if err := rows.Scan(&r.DatabaseName, &r.SchemaName, &r.TableName, &r.RowCount, &r.ReservedMB, &r.DataMB, &r.IndexMB, &r.UnusedMB); err != nil {
+			continue
+		}
+		key := "mssql:tg:" + r.DatabaseName + "." + r.SchemaName + "." + r.TableName
+		if d, _, ok := m.deltas.Delta(key+":rows", r.RowCount, now); ok {
+			r.RowsDelta = d
+		}
+		resMilli := int64(r.ReservedMB * 1000)
+		if d, _, ok := m.deltas.Delta(key+":res_mb", resMilli, now); ok {
+			r.ReservedMBDelta = float64(d) / 1000.0
+		}
+		out = append(out, r)
+	}
+	if len(out) > 0 {
+		if err := storage.AppendStream(m.store.Parquet, m.target.ID, "table_growth", out, func(r storage.TableGrowthRow) int64 { return r.TsMs }); err != nil {
+			return CollectorResult{}, err
+		}
+	}
+	return CollectorResult{RowsCollected: len(out)}, rows.Err()
+}
+
+func (m *MSSQLDriver) collectSchemaObjects(ctx context.Context, db *sql.DB) (CollectorResult, error) {
+	rows, err := db.QueryContext(ctx, sqlMSSQLSchemaObjects)
+	if err != nil {
+		return CollectorResult{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	seen := make(map[string]bool)
+	var items []storage.ConfigSnapshot
+	for rows.Next() {
+		var dbName, schemaName, objType, objName, modISO string
+		if err := rows.Scan(&dbName, &schemaName, &objType, &objName, &modISO); err != nil {
+			continue
+		}
+		entity := dbName + "." + schemaName
+		key := objType + ":" + objName
+		seen[entity+"|"+key] = true
+		items = append(items, storage.ConfigSnapshot{
+			TargetID:    m.target.ID,
+			Scope:       "schema_object",
+			EntityName:  entity,
+			ConfigKey:   key,
+			ConfigValue: modISO,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return CollectorResult{}, err
+	}
+	if prev, err := m.store.ListLatestConfigSnapshots(ctx, m.target.ID); err == nil {
+		for _, p := range prev {
+			if p.Scope != "schema_object" || p.ConfigValue == "DROPPED" {
+				continue
+			}
+			if !seen[p.EntityName+"|"+p.ConfigKey] {
+				items = append(items, storage.ConfigSnapshot{
+					TargetID:    m.target.ID,
+					Scope:       "schema_object",
+					EntityName:  p.EntityName,
+					ConfigKey:   p.ConfigKey,
+					ConfigValue: "DROPPED",
+				})
+			}
+		}
+	}
+	if len(items) > 0 {
+		if _, err := m.store.InsertConfigSnapshots(ctx, m.target.ID, "schema_object", items); err != nil {
+			return CollectorResult{}, err
+		}
+	}
+	return CollectorResult{RowsCollected: len(seen)}, nil
+}
+
+func (m *MSSQLDriver) collectIndexUsageHistory(ctx context.Context, db *sql.DB, now int64) (CollectorResult, error) {
+	rows, err := db.QueryContext(ctx, sqlMSSQLIndexUsageHistory)
+	if err != nil {
+		return CollectorResult{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []storage.IndexUsageRow
+	for rows.Next() {
+		var r storage.IndexUsageRow
+		var seeks, scans, lookups, updates int64
+		r.TsMs = now
+		if err := rows.Scan(&r.DatabaseName, &r.SchemaName, &r.TableName, &r.IndexName, &seeks, &scans, &lookups, &updates, &r.SizeMB); err != nil {
+			continue
+		}
+		r.TotalReads = seeks + scans + lookups
+		r.TotalWrites = updates
+		key := "mssql:iu:" + r.DatabaseName + "." + r.SchemaName + "." + r.TableName + "." + r.IndexName
+		if d, _, ok := m.deltas.Delta(key+":seeks", seeks, now); ok {
+			r.SeeksDelta = d
+		}
+		if d, _, ok := m.deltas.Delta(key+":scans", scans, now); ok {
+			r.ScansDelta = d
+		}
+		if d, _, ok := m.deltas.Delta(key+":lookups", lookups, now); ok {
+			r.LookupsDelta = d
+		}
+		if d, _, ok := m.deltas.Delta(key+":reads", r.TotalReads, now); ok {
+			r.ReadsDelta = d
+		}
+		if d, _, ok := m.deltas.Delta(key+":writes", updates, now); ok {
+			r.WritesDelta = d
+		}
+		out = append(out, r)
+	}
+	if len(out) > 0 {
+		if err := storage.AppendStream(m.store.Parquet, m.target.ID, "index_usage_history", out, func(r storage.IndexUsageRow) int64 { return r.TsMs }); err != nil {
+			return CollectorResult{}, err
+		}
+	}
+	return CollectorResult{RowsCollected: len(out)}, rows.Err()
 }

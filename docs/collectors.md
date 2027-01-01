@@ -23,7 +23,7 @@ Every monitored target runs five independent read-only polling tiers plus user-t
 | **Tier 1: ASH Sampler** | **1s** | 500 ms | `ash_sampler` (bounded `10,000`/target ring buffer) |
 | **Tier 2: Live Overview** | **5s** (`poll_interval_s`) | 3 s | `overview_snapshot` |
 | **Tier 3: High-Res Perf** | **1m** | 5 s | `wait_stats`, `perfmon_stats`, `file_io_stats`, `tempdb_stats`, `memory_grants`, `locks_and_latches`, `session_stats`, opt-in `host_telemetry` |
-| **Tier 4: Deep Telemetry** | **5m** | 10 s | `query_stats`, `procedure_stats`, `query_store`, `memory_clerks`, `deadlocks`, `blocked_process_report`, `running_jobs`, `hadr_status`, `support_services`, `error_log`, `database_space` |
+| **Tier 4: Deep Telemetry** | **5m** | 10 s | `query_stats`, `procedure_stats`, `query_store`, `memory_clerks`, `deadlocks`, `blocked_process_report`, `running_jobs`, `hadr_status`, `support_services`, `error_log`, `database_space`, `table_growth`, `schema_objects`, `index_usage_history` |
 | **Tier 5: Audit & Capacity** | **Daily** (`run_at_hhmm` + spread `< 60m`) | 30 s | `server_config`, `database_config`, `trace_flags`, `server_properties`, `default_trace`, `missing_indexes`, `unused_duplicate_indexes`, `health_check_rules` |
 
 ### On-Demand Fetches (Never Continuously Polled)

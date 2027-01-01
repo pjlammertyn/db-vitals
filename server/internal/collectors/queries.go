@@ -21,6 +21,10 @@ var (
 	sqlMSSQLASHSampler string
 	//go:embed sql/mssql/overview_requests.sql
 	sqlMSSQLOverviewRequests string
+	//go:embed sql/mssql/overview_cpu.sql
+	sqlMSSQLOverviewCPU string
+	//go:embed sql/mssql/overview_bchr.sql
+	sqlMSSQLOverviewBCHR string
 	//go:embed sql/mssql/overview_memory.sql
 	sqlMSSQLOverviewMemory string
 	//go:embed sql/mssql/overview_ple.sql
@@ -111,6 +115,12 @@ var (
 	sqlMSSQLMissingIndexes string
 	//go:embed sql/mssql/fragmentation.sql
 	sqlMSSQLFragmentation string
+	//go:embed sql/mssql/table_growth.sql
+	sqlMSSQLTableGrowth string
+	//go:embed sql/mssql/schema_objects.sql
+	sqlMSSQLSchemaObjects string
+	//go:embed sql/mssql/index_usage_history.sql
+	sqlMSSQLIndexUsageHistory string
 )
 
 // PostgreSQL read-only collector queries.
@@ -179,4 +189,10 @@ var (
 	sqlPGMemoryClerks string
 	//go:embed sql/postgres/file_io_stats.sql
 	sqlPGFileIOStats string
+	//go:embed sql/postgres/table_growth.sql
+	sqlPGTableGrowth string
+	//go:embed sql/postgres/schema_objects.sql
+	sqlPGSchemaObjects string
+	//go:embed sql/postgres/index_usage_history.sql
+	sqlPGIndexUsageHistory string
 )

@@ -1,8 +1,9 @@
 import { LitElement, html } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { SignalWatcher } from '@lit-labs/signals';
-import { activeTargetId, timeRange } from '../state/store';
+import { activeTargetId, isPlaybackMode, playbackData, playbackTsMs, timeRange } from '../state/store';
 import { apiFetch, downloadWithAuth } from '../api/client';
+import type { DataTableColumn } from './dv-data-table-helper';
 
 @customElement('events-panel')
 export class EventsPanel extends SignalWatcher(LitElement) {
@@ -19,6 +20,50 @@ export class EventsPanel extends SignalWatcher(LitElement) {
   override connectedCallback() {
     super.connectedCallback();
     void this.load();
+  }
+
+  private blockingColumns(): DataTableColumn<Record<string, unknown>>[] {
+    return [
+      { id: 'session_id', label: 'Victim Session', defaultWidth: 120, type: 'number', align: 'end' },
+      { id: 'blocking_pid', label: 'Lead Blocker', defaultWidth: 120, type: 'number', align: 'end' },
+      { id: 'wait_event', label: 'Wait', defaultWidth: 190 },
+      { id: 'database_name', label: 'Database', defaultWidth: 140 },
+      { id: 'duration_ms', label: 'Duration ms', defaultWidth: 120, type: 'number', align: 'end', render: (b) => String(b['duration_ms'] ?? 0) },
+    ];
+  }
+
+  private eventColumns(tid: string): DataTableColumn<Record<string, unknown>>[] {
+    return [
+      { id: 'ts_ms', label: 'Time', defaultWidth: 195, type: 'date', render: (e) => new Date(Number(e['ts_ms'] ?? 0)).toISOString() },
+      { id: 'event_type', label: 'Type', defaultWidth: 140 },
+      {
+        id: 'severity',
+        label: 'Severity',
+        defaultWidth: 105,
+        render: (e) => html`<span class="badge badge-${e['severity'] === 'critical' ? 'critical' : 'warning'}">${String(e['severity'] ?? '')}</span>`,
+      },
+      { id: 'summary', label: 'Summary', defaultWidth: 320 },
+      {
+        id: 'export',
+        label: 'Export',
+        defaultWidth: 100,
+        sortable: false,
+        align: 'center',
+        render: (e) => html`
+          <button class="btn" type="button" @click=${() => void downloadWithAuth(`/api/v1/targets/${encodeURIComponent(tid)}/events/${String(e['id'])}/export`, `event-${String(e['id'])}.xdl`)}>
+            Export
+          </button>
+        `,
+      },
+    ];
+  }
+
+  private errorColumns(): DataTableColumn<Record<string, unknown>>[] {
+    return [
+      { id: 'ts_ms', label: 'Time', defaultWidth: 195, type: 'date', render: (e) => new Date(Number(e['ts_ms'] ?? 0)).toISOString() },
+      { id: 'severity', label: 'Severity', defaultWidth: 110 },
+      { id: 'summary', label: 'Summary', defaultWidth: 420 },
+    ];
   }
 
   private async load() {
@@ -47,65 +92,48 @@ export class EventsPanel extends SignalWatcher(LitElement) {
 
         ${this.tab === 'blocking'
           ? html`
-              <div class="table-wrapper" tabindex="0" role="region" aria-label="Blocking sessions">
-                <table>
-                  <thead><tr><th>Victim Session</th><th>Lead Blocker</th><th>Wait</th><th>Database</th><th>Duration ms</th></tr></thead>
-                  <tbody>
-                    ${this.blocked.map(
-                      (b) => html`
-                        <tr>
-                          <td>${String(b['session_id'] ?? '')}</td>
-                          <td>${String(b['blocking_pid'] ?? '')}</td>
-                          <td>${String(b['wait_event'] ?? '')}</td>
-                          <td>${String(b['database_name'] ?? '')}</td>
-                          <td>${String(b['duration_ms'] ?? 0)}</td>
-                        </tr>
-                      `,
-                    )}
-                  </tbody>
-                </table>
-              </div>
+              ${isPlaybackMode.get() && playbackTsMs.get() !== null
+                ? html`<div class="toolbar"><span class="playback-pill">PLAYBACK @ ${new Date(playbackTsMs.get()!).toLocaleTimeString()}</span></div>`
+                : ''}
+              <dv-data-table
+                caption="Blocking sessions"
+                storageKey="events-blocking"
+                .columns=${this.blockingColumns()}
+                .rows=${isPlaybackMode.get() ? ((playbackData.get()?.blocking || []) as unknown as Record<string, unknown>[]) : this.blocked}
+                defaultSortKey="duration_ms"
+                defaultSortDir="desc"
+                .getRowKey=${(b: Record<string, unknown>, i: number) => `${String(b['session_id'] ?? '')}:${String(b['ts_ms'] ?? i)}`}
+                emptyText="No blocking chains detected."
+              ></dv-data-table>
             `
           : this.tab === 'events'
             ? html`
-                <div class="table-wrapper" tabindex="0" role="region" aria-label="Diagnostic events">
-                  <table>
-                    <thead><tr><th>Time</th><th>Type</th><th>Severity</th><th>Summary</th><th>Export</th></tr></thead>
-                    <tbody>
-                      ${this.events.map(
-                        (e) => html`
-                          <tr>
-                            <td>${new Date(Number(e['ts_ms'] ?? 0)).toISOString()}</td>
-                            <td>${String(e['event_type'] ?? '')}</td>
-                            <td><span class="badge badge-${e['severity'] === 'critical' ? 'critical' : 'warning'}">${String(e['severity'] ?? '')}</span></td>
-                            <td>${String(e['summary'] ?? '')}</td>
-                            <td>
-                              <button class="btn" type="button" @click=${() => void downloadWithAuth(`/api/v1/targets/${encodeURIComponent(tid)}/events/${String(e['id'])}/export`, `event-${String(e['id'])}.xdl`)}>
-                                Export
-                              </button>
-                            </td>
-                          </tr>
-                        `,
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                <dv-data-table
+                  caption="Diagnostic events"
+                  storageKey="events-diagnostic"
+                  .columns=${this.eventColumns(tid)}
+                  .rows=${this.events}
+                  defaultSortKey="ts_ms"
+                  defaultSortDir="desc"
+                  rowKey="id"
+                  emptyText="No diagnostic events recorded."
+                ></dv-data-table>
               `
             : html`
                 <div class="toolbar">
                   <input placeholder="Search error log…" .value=${this.search} @change=${(e: Event) => { this.search = (e.target as HTMLInputElement).value; void this.load(); }} />
                   <button class="btn" type="button" @click=${() => void this.load()}>Search</button>
                 </div>
-                <div class="table-wrapper" tabindex="0" role="region" aria-label="Error log">
-                  <table>
-                    <thead><tr><th>Time</th><th>Severity</th><th>Summary</th></tr></thead>
-                    <tbody>
-                      ${this.errorLog.map(
-                        (e) => html`<tr><td>${new Date(Number(e['ts_ms'] ?? 0)).toISOString()}</td><td>${String(e['severity'] ?? '')}</td><td>${String(e['summary'] ?? '')}</td></tr>`,
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                <dv-data-table
+                  caption="Error log"
+                  storageKey="events-error-log"
+                  .columns=${this.errorColumns()}
+                  .rows=${this.errorLog}
+                  defaultSortKey="ts_ms"
+                  defaultSortDir="desc"
+                  .getRowKey=${(e: Record<string, unknown>, i: number) => `${String(e['ts_ms'] ?? '')}:${i}`}
+                  emptyText="No error log entries matched."
+                ></dv-data-table>
               `}
       </div>
     `;

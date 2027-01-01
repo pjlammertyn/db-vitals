@@ -97,3 +97,45 @@ func TestHostTelemetrySSRFBlocked(t *testing.T) {
 		t.Fatal("expected reserved host_cred_env_var to be rejected for linux_ssh")
 	}
 }
+
+func TestEnforceDSNAppNameTagging(t *testing.T) {
+	pgURL, err := enforcePGReadOnlyDSN("postgres://reader:pw@db.example:5432/app?application_name=custom", "verify-full")
+	if err != nil {
+		t.Fatalf("pg url: %v", err)
+	}
+	if !strings.Contains(pgURL, "application_name=db-vitals") || strings.Contains(pgURL, "application_name=custom") {
+		t.Fatalf("expected PG URL application_name=db-vitals, got %s", pgURL)
+	}
+
+	pgKV, err := enforcePGReadOnlyDSN("host=db.example port=5432 user=reader dbname=app application_name=custom", "verify-full")
+	if err != nil {
+		t.Fatalf("pg kv: %v", err)
+	}
+	if !strings.Contains(pgKV, "application_name=db-vitals") || strings.Contains(pgKV, "application_name=custom") {
+		t.Fatalf("expected PG KV application_name=db-vitals, got %s", pgKV)
+	}
+
+	msURL, err := enforceMSSQLReadOnlyDSN("sqlserver://reader:pw@sql.example:1433?app+name=custom", "verify-full")
+	if err != nil {
+		t.Fatalf("mssql url: %v", err)
+	}
+	if !strings.Contains(msURL, "app+name=db-vitals") || strings.Contains(msURL, "custom") {
+		t.Fatalf("expected MSSQL URL app+name=db-vitals, got %s", msURL)
+	}
+
+	msKV, err := enforceMSSQLReadOnlyDSN("server=sql.example;user id=reader;application name=custom", "verify-full")
+	if err != nil {
+		t.Fatalf("mssql kv: %v", err)
+	}
+	if !strings.Contains(msKV, "app name=db-vitals") || strings.Contains(msKV, "custom") {
+		t.Fatalf("expected MSSQL KV app name=db-vitals, got %s", msKV)
+	}
+
+	msUnsafe, err := enforceMSSQLReadOnlyDSN("server=sql.example;ApplicationIntent=ReadWrite", "trust-cert-unsafe")
+	if err != nil {
+		t.Fatalf("mssql unsafe: %v", err)
+	}
+	if !strings.Contains(msUnsafe, "app name=db-vitals") {
+		t.Fatalf("expected MSSQL trust-cert-unsafe app name=db-vitals, got %s", msUnsafe)
+	}
+}

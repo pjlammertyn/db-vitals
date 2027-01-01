@@ -9,6 +9,8 @@ import {
   groupsList,
   isPlaybackMode,
   lastSSEStatus,
+  playbackData,
+  playbackTsMs,
   securityStatus,
   setTimePreset,
   targetsList,
@@ -90,6 +92,8 @@ export class DbVitalsApp extends SignalWatcher(LitElement) {
     const val = (ev.target as HTMLSelectElement).value || null;
     activeTargetId.set(val);
     isPlaybackMode.set(false);
+    playbackData.set(null);
+    playbackTsMs.set(null);
     if (val) void connectTargetSSE(val);
     else closeSSE();
   }
@@ -102,8 +106,13 @@ export class DbVitalsApp extends SignalWatcher(LitElement) {
   private onTogglePlayback() {
     const next = !isPlaybackMode.get();
     isPlaybackMode.set(next);
-    if (next) closeSSE();
-    else if (activeTargetId.get()) void connectTargetSSE(activeTargetId.get()!);
+    if (next) {
+      closeSSE();
+    } else {
+      playbackData.set(null);
+      playbackTsMs.set(null);
+      if (activeTargetId.get()) void connectTargetSSE(activeTargetId.get()!);
+    }
   }
 
   private submitToken(ev: Event) {
@@ -171,7 +180,7 @@ export class DbVitalsApp extends SignalWatcher(LitElement) {
           Alarms: ${critCount} crit / ${warnCount} warn
         </button>
         <button class="btn ${isPlaybackMode.get() ? 'btn-primary' : ''}" type="button" @click=${this.onTogglePlayback}>
-          ${isPlaybackMode.get() ? 'Playback' : `Live (${lastSSEStatus.get()})`}
+          ${isPlaybackMode.get() ? 'Exit Playback (Live)' : `Time Travel · Live (${lastSSEStatus.get()})`}
         </button>
         <button class="btn" type="button" @click=${() => (this.authDialogOpen = true)}>
           ${getAuthToken() ? 'Auth ✓' : 'Token'}

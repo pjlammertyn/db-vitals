@@ -79,3 +79,4 @@ desktop.ini
 *.swo
 *~
 __debug_bin*
+*.tmp

@@ -121,7 +121,8 @@ export DB_VITALS_TARGET_MSSQL_DSN="sqlserver://dbvitals_ro:DevOnly%21RoPass123@1
 ./dist/db-vitals-server \
   --addr=127.0.0.1:8080 \
   --allowed-origin=http://127.0.0.1:5173 \
-  --data-dir=./.devdata
+  --data-dir=./.devdata \
+  --config-file=./dev/targets.toml
 ```
 
 In a second terminal, start the `db-vitals` dashboard:
@@ -130,9 +131,11 @@ In a second terminal, start the `db-vitals` dashboard:
 npm --prefix web run dev -- --host 127.0.0.1 --port 5173
 ```
 
-Open `http://127.0.0.1:5173`, go to **Alarms & Admin → Targets & Admin**, and register:
-- `local-pagila` (`postgres`, `dsn_env_var`: `DB_VITALS_TARGET_PG_DSN`)
+Open `http://127.0.0.1:5173`. Both load simulator databases are automatically seeded on startup from [`dev/targets.toml`](./targets.toml) under the `dev-sim` (*Local Load Simulator*) group:
+- `local-pagila` (`postgres`, `dsn_env_var`: `DB_VITALS_TARGET_PG_DSN`, `tls_mode`: `require`)
 - `local-northwind` (`mssql`, `dsn_env_var`: `DB_VITALS_TARGET_MSSQL_DSN`, `tls_mode`: `trust-cert-unsafe` for the container's self-signed certificate — `db-vitals` will intentionally display a security banner and Health Check finding for this target)
+
+*(You can also add/manage additional targets from **Alarms & Admin → Targets & Admin** or by editing [`dev/targets.toml`](./targets.toml).)*
 
 ---
 

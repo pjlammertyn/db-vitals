@@ -5,6 +5,7 @@ import type {
   CollectorHealthRow,
   HealthStatus,
   NodeId,
+  PlaybackPayload,
   SecurityStatus,
   Snapshot,
   Target,
@@ -29,6 +30,7 @@ export const timeRange = signal<{ fromMs: number; toMs: number; preset: TimePres
 export const isPlaybackMode = signal<boolean>(false);
 export const playbackTsMs = signal<number | null>(null);
 export const playbackSpeed = signal<1 | 2 | 5 | 10>(1);
+export const playbackData = signal<PlaybackPayload | null>(null);
 
 export const currentSnapshot = signal<Snapshot | null>(null);
 export const activeAlarms = signal<Alarm[]>([]);

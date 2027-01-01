@@ -9,6 +9,19 @@ import (
 	"db-vitals/server/internal/storage"
 )
 
+// CollectorAppName identifies every read-only collector connection to target databases.
+const CollectorAppName = "db-vitals"
+
+func clampPct(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
+}
+
 // CollectorSpec defines tier metadata and default schedule for each read-only collector.
 type CollectorSpec struct {
 	Name      string
@@ -46,6 +59,9 @@ var AllCollectorSpecs = []CollectorSpec{
 	{Name: "support_services", Tier: 4, IntervalS: 300, TimeoutMs: 10000},
 	{Name: "error_log", Tier: 4, IntervalS: 300, TimeoutMs: 10000},
 	{Name: "database_space", Tier: 4, IntervalS: 300, TimeoutMs: 10000},
+	{Name: "table_growth", Tier: 4, IntervalS: 300, TimeoutMs: 10000},
+	{Name: "schema_objects", Tier: 4, IntervalS: 300, TimeoutMs: 10000},
+	{Name: "index_usage_history", Tier: 4, IntervalS: 300, TimeoutMs: 10000},
 	// Tier 5: Audit & Capacity (daily, run_at + spread < 60m, 30s timeout)
 	{Name: "server_config", Tier: 5, IntervalS: 86400, TimeoutMs: 30000, RunAtHHMM: "01:00", SpreadM: 60},
 	{Name: "database_config", Tier: 5, IntervalS: 86400, TimeoutMs: 30000, RunAtHHMM: "01:00", SpreadM: 60},

@@ -376,3 +376,26 @@ func (s *Store) ListCollectorRuns(ctx context.Context, targetID, collector strin
 	}
 	return out, rows.Err()
 }
+
+func (s *Store) ListCollectorRunsInWindow(ctx context.Context, targetID string, fromMs, toMs int64) ([]CollectorRun, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, target_id, collector_name, started_at_ms, duration_ms, status, rows_collected, error_code, error_message
+		FROM collector_runs
+		WHERE target_id = ? AND started_at_ms >= ? AND started_at_ms <= ?
+		ORDER BY started_at_ms DESC, id DESC
+		LIMIT 2000
+	`, targetID, fromMs, toMs)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]CollectorRun, 0)
+	for rows.Next() {
+		var r CollectorRun
+		if err := rows.Scan(&r.ID, &r.TargetID, &r.CollectorName, &r.StartedAtMs, &r.DurationMs, &r.Status, &r.RowsCollected, &r.ErrorCode, &r.ErrorMessage); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/BurntSushi/toml"
+
 	"db-vitals/server/internal/security"
 )
 
@@ -53,43 +55,43 @@ type Config struct {
 	ExplicitRedact    bool
 }
 
-// BootstrapConfig holds non-secret startup definitions from --config-file.
+// BootstrapConfig holds non-secret startup definitions from --config-file (TOML or JSON).
 type BootstrapConfig struct {
-	Groups    []BootstrapGroup    `json:"groups"`
-	Targets   []BootstrapTarget   `json:"targets"`
-	Schedules []BootstrapSchedule `json:"schedules"`
+	Groups    []BootstrapGroup    `json:"groups" toml:"groups"`
+	Targets   []BootstrapTarget   `json:"targets" toml:"targets"`
+	Schedules []BootstrapSchedule `json:"schedules" toml:"schedules"`
 }
 
 type BootstrapGroup struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	ID          string `json:"id" toml:"id"`
+	Name        string `json:"name" toml:"name"`
+	Description string `json:"description" toml:"description"`
 }
 
 type BootstrapTarget struct {
-	ID                 string `json:"id"`
-	GroupID            string `json:"group_id"`
-	Name               string `json:"name"`
-	Engine             string `json:"engine"`
-	Platform           string `json:"platform"`
-	DSNEnvVar          string `json:"dsn_env_var"`
-	TLSMode            string `json:"tls_mode"`
-	HostTelemetryKind  string `json:"host_telemetry_kind"`
-	HostEndpoint       string `json:"host_endpoint"`
-	HostCredEnvVar     string `json:"host_cred_env_var"`
-	HostKeyFingerprint string `json:"host_key_fingerprint"`
-	PollIntervalS      int    `json:"poll_interval_s"`
-	Enabled            *bool  `json:"enabled"`
+	ID                 string `json:"id" toml:"id"`
+	GroupID            string `json:"group_id" toml:"group_id"`
+	Name               string `json:"name" toml:"name"`
+	Engine             string `json:"engine" toml:"engine"`
+	Platform           string `json:"platform" toml:"platform"`
+	DSNEnvVar          string `json:"dsn_env_var" toml:"dsn_env_var"`
+	TLSMode            string `json:"tls_mode" toml:"tls_mode"`
+	HostTelemetryKind  string `json:"host_telemetry_kind" toml:"host_telemetry_kind"`
+	HostEndpoint       string `json:"host_endpoint" toml:"host_endpoint"`
+	HostCredEnvVar     string `json:"host_cred_env_var" toml:"host_cred_env_var"`
+	HostKeyFingerprint string `json:"host_key_fingerprint" toml:"host_key_fingerprint"`
+	PollIntervalS      int    `json:"poll_interval_s" toml:"poll_interval_s"`
+	Enabled            *bool  `json:"enabled" toml:"enabled"`
 }
 
 type BootstrapSchedule struct {
-	TargetID      string  `json:"target_id"`
-	CollectorName string  `json:"collector_name"`
-	Enabled       *bool   `json:"enabled"`
-	IntervalS     int     `json:"interval_s"`
-	RunAtHHMM     *string `json:"run_at_hhmm"`
-	SpreadMaxM    int     `json:"spread_max_m"`
-	TimeoutMs     int     `json:"timeout_ms"`
+	TargetID      string  `json:"target_id" toml:"target_id"`
+	CollectorName string  `json:"collector_name" toml:"collector_name"`
+	Enabled       *bool   `json:"enabled" toml:"enabled"`
+	IntervalS     int     `json:"interval_s" toml:"interval_s"`
+	RunAtHHMM     *string `json:"run_at_hhmm" toml:"run_at_hhmm"`
+	SpreadMaxM    int     `json:"spread_max_m" toml:"spread_max_m"`
+	TimeoutMs     int     `json:"timeout_ms" toml:"timeout_ms"`
 }
 
 // Parse parses CLI flags and environment variables into a Config and validates it.
@@ -103,7 +105,7 @@ func Parse(args []string) (*Config, error) {
 	fs.StringVar(&cfg.DataDir, "data-dir", "./data", "Directory for SQLite DB & Parquet files (enforced 0700)")
 	fs.StringVar(&cfg.AuditLog, "audit-log", "", "Append-only JSONL security audit log path (default <data-dir>/audit.jsonl)")
 	fs.StringVar(&cfg.DataKeyEnv, "data-key-env", "", "Optional env var holding 32-byte key for AES-256-GCM at-rest encryption")
-	fs.StringVar(&cfg.ConfigFile, "config-file", "", "Optional YAML/JSON bootstrap file for targets, groups, and schedules (no secrets)")
+	fs.StringVar(&cfg.ConfigFile, "config-file", "", "Optional TOML/JSON bootstrap file for groups, targets, and schedules (no secrets)")
 	fs.IntVar(&cfg.RetentionDays, "retention-days", 90, "Days to retain Parquet history & rollups")
 	fs.BoolVar(&cfg.AllowRemote, "allow-remote", false, "Allow non-loopback bind (requires TLS + auth/mTLS + exact --allowed-origin)")
 	fs.StringVar(&cfg.AuthToken, "auth-token", "", "Bearer token >= 32 bytes (prefer DB_VITALS_AUTH_TOKEN or DB_VITALS_AUTH_TOKEN_FILE)")
@@ -425,24 +427,113 @@ func ValidateExactOrigin(origin string) error {
 	return nil
 }
 
-// LoadBootstrapConfig reads a JSON bootstrap configuration file and rejects embedded secret keys.
+var (
+	forbiddenTOMLSecretKeys = map[string]bool{
+		"password":    true,
+		"dsn":         true,
+		"secret":      true,
+		"auth_token":  true,
+		"private_key": true,
+	}
+	validBootstrapPlatforms = map[string]bool{
+		"onprem": true, "azure_sql_db": true, "azure_sql_mi": true,
+		"aws_rds": true, "gcp_cloudsql": true, "other": true,
+	}
+	validBootstrapTLSModes = map[string]bool{
+		"verify-full": true, "verify-ca": true, "require": true, "trust-cert-unsafe": true,
+	}
+	validBootstrapHostKinds = map[string]bool{
+		"none": true, "linux_ssh": true, "windows_winrm": true, "vmware": true, "hyperv": true,
+	}
+)
+
+// LoadBootstrapConfig reads a TOML or JSON bootstrap configuration file,
+// rejects embedded secret keys and unknown fields, and validates all entries.
 func LoadBootstrapConfig(path string) (*BootstrapConfig, error) {
 	cleanPath := filepath.Clean(path)
 	data, err := os.ReadFile(cleanPath) // #nosec G304 -- operator-provided bootstrap config file
 	if err != nil {
 		return nil, err
 	}
-	lower := strings.ToLower(string(data))
-	for _, forbidden := range []string{`"password"`, `"dsn":`, `"secret":`, `"auth_token"`} {
-		if strings.Contains(lower, forbidden) {
-			return nil, fmt.Errorf("bootstrap config must not contain plaintext secrets (%s)", forbidden)
+	var bc BootstrapConfig
+	if strings.ToLower(filepath.Ext(cleanPath)) == ".toml" {
+		md, err := toml.Decode(string(data), &bc)
+		if err != nil {
+			return nil, fmt.Errorf("decode bootstrap TOML config: %w", err)
+		}
+		for _, k := range md.Keys() {
+			if len(k) == 0 {
+				continue
+			}
+			if forbiddenTOMLSecretKeys[strings.ToLower(k[len(k)-1])] {
+				return nil, fmt.Errorf("bootstrap config must not contain plaintext secrets (%s)", k.String())
+			}
+		}
+		if undecoded := md.Undecoded(); len(undecoded) > 0 {
+			fields := make([]string, len(undecoded))
+			for i, k := range undecoded {
+				fields[i] = k.String()
+			}
+			return nil, fmt.Errorf("decode bootstrap TOML config: unknown field(s): %s", strings.Join(fields, ", "))
+		}
+	} else {
+		lower := strings.ToLower(string(data))
+		for _, forbidden := range []string{`"password"`, `"dsn":`, `"secret":`, `"auth_token"`} {
+			if strings.Contains(lower, forbidden) {
+				return nil, fmt.Errorf("bootstrap config must not contain plaintext secrets (%s)", forbidden)
+			}
+		}
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&bc); err != nil {
+			return nil, fmt.Errorf("decode bootstrap JSON config: %w", err)
 		}
 	}
-	var bc BootstrapConfig
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&bc); err != nil {
-		return nil, fmt.Errorf("decode bootstrap JSON config: %w", err)
+	if err := validateBootstrapConfig(&bc); err != nil {
+		return nil, err
 	}
 	return &bc, nil
+}
+
+func validateBootstrapConfig(bc *BootstrapConfig) error {
+	for i, g := range bc.Groups {
+		if err := security.ValidateSlug(g.ID); err != nil {
+			return fmt.Errorf("bootstrap group[%d] id: %w", i, err)
+		}
+		if g.Name == "" {
+			return fmt.Errorf("bootstrap group[%d] (%s): name is required", i, g.ID)
+		}
+	}
+	for i, t := range bc.Targets {
+		if err := security.ValidateSlug(t.ID); err != nil {
+			return fmt.Errorf("bootstrap target[%d] id: %w", i, err)
+		}
+		if t.Name == "" {
+			return fmt.Errorf("bootstrap target[%d] (%s): name is required", i, t.ID)
+		}
+		if t.Engine != "mssql" && t.Engine != "postgres" {
+			return fmt.Errorf("bootstrap target[%d] (%s): invalid engine %q: must be mssql or postgres", i, t.ID, t.Engine)
+		}
+		if err := security.ValidateSecretEnvVar(t.DSNEnvVar, security.EnvPrefixTargetDSN); err != nil {
+			return fmt.Errorf("bootstrap target[%d] (%s) dsn_env_var: %w", i, t.ID, err)
+		}
+		if t.HostCredEnvVar != "" {
+			if err := security.ValidateSecretEnvVar(t.HostCredEnvVar, security.EnvPrefixHostCred); err != nil {
+				return fmt.Errorf("bootstrap target[%d] (%s) host_cred_env_var: %w", i, t.ID, err)
+			}
+		}
+		if t.TLSMode != "" && !validBootstrapTLSModes[t.TLSMode] {
+			return fmt.Errorf("bootstrap target[%d] (%s): invalid tls_mode %q", i, t.ID, t.TLSMode)
+		}
+		if t.Platform != "" && !validBootstrapPlatforms[t.Platform] {
+			return fmt.Errorf("bootstrap target[%d] (%s): invalid platform %q", i, t.ID, t.Platform)
+		}
+		if t.HostTelemetryKind != "" && !validBootstrapHostKinds[t.HostTelemetryKind] {
+			return fmt.Errorf("bootstrap target[%d] (%s): invalid host_telemetry_kind %q", i, t.ID, t.HostTelemetryKind)
+		}
+		if t.PollIntervalS != 0 && (t.PollIntervalS < 2 || t.PollIntervalS > 60) {
+			return fmt.Errorf("bootstrap target[%d] (%s): poll_interval_s must be 0 or between 2 and 60", i, t.ID)
+		}
+	}
+	return nil
 }

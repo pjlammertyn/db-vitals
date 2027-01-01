@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MPL-2.0
+# Non-secret bootstrap configuration example for db-vitals-server (--config-file).
+#
+# Never put plaintext passwords or DSNs in this file. Each target references an
+# environment variable matching DB_VITALS_TARGET_* (or <NAME>_FILE pointing to a
+# 0600 regular file).
+
+[[groups]]
+id = "prod"
+name = "Production"
+description = "Production read-only monitored instances"
+
+[[targets]]
+id = "prod-pg-01"
+group_id = "prod"
+name = "Prod PostgreSQL Primary"
+engine = "postgres"
+platform = "onprem"
+dsn_env_var = "DB_VITALS_TARGET_PG_DSN"
+tls_mode = "verify-full"
+host_telemetry_kind = "none"
+poll_interval_s = 5
+enabled = true
+
+[[targets]]
+id = "prod-mssql-01"
+group_id = "prod"
+name = "Prod SQL Server Primary"
+engine = "mssql"
+platform = "onprem"
+dsn_env_var = "DB_VITALS_TARGET_MSSQL_DSN"
+tls_mode = "verify-full"
+host_telemetry_kind = "none"
+poll_interval_s = 5
+enabled = true

@@ -17,6 +17,7 @@
   "waitFor": "postStartCommand",
   "runArgs": [
     "--userns=keep-id",
+    "--network=pasta:-T,11433,-T,15432",
     "--security-opt=no-new-privileges:true",
     "--cap-drop=ALL"
   ],

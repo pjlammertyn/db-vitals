@@ -53,6 +53,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerOpsRoutes(mux)
 	s.registerIntelRoutes(mux)
 	s.registerAlarmRoutes(mux)
+	s.registerMetricsRoutes(mux)
 
 	mw := security.HTTPMiddlewareConfig{
 		AuthToken:     s.cfg.AuthToken,

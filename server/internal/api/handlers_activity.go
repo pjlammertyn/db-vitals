@@ -1,14 +1,64 @@
 package api
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"db-vitals/server/internal/collectors"
 	"db-vitals/server/internal/storage"
 )
+
+const (
+	emptySQLHash             = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	maxSessionHistorySamples = 5000
+)
+
+type activeSessionRow struct {
+	storage.AshSample
+	SampleCount int   `json:"sample_count"`
+	FirstSeenMs int64 `json:"first_seen_ms"`
+}
+
+type sessionQuerySummary struct {
+	SQLHash         string  `json:"sql_hash"`
+	SQLText         string  `json:"sql_text"`
+	DatabaseName    string  `json:"database_name"`
+	SampleCount     int     `json:"sample_count"`
+	FirstSeenMs     int64   `json:"first_seen_ms"`
+	LastSeenMs      int64   `json:"last_seen_ms"`
+	MaxDurationMs   int64   `json:"max_duration_ms"`
+	TotalCPUMs      int64   `json:"total_cpu_ms"`
+	MaxCPUMs        int64   `json:"max_cpu_ms"`
+	MaxLogicalReads int64   `json:"max_logical_reads"`
+	MaxMemGrantKB   int64   `json:"max_mem_grant_kb"`
+	MaxTempDBMB     float64 `json:"max_tempdb_mb"`
+	TopWaitEvent    string  `json:"top_wait_event"`
+	BlockedSamples  int     `json:"blocked_samples"`
+}
+
+type sessionHistorySummary struct {
+	SessionID      int32          `json:"session_id"`
+	FromMs         int64          `json:"from_ms"`
+	ToMs           int64          `json:"to_ms"`
+	TotalSamples   int            `json:"total_samples"`
+	DistinctSQL    int            `json:"distinct_sql"`
+	BlockedSamples int            `json:"blocked_samples"`
+	FirstSeenMs    int64          `json:"first_seen_ms"`
+	LastSeenMs     int64          `json:"last_seen_ms"`
+	WaitBreakdown  map[string]int `json:"wait_breakdown"`
+}
+
+func normalizeSQLHash(hash string) string {
+	if hash == "" || hash == emptySQLHash {
+		return ""
+	}
+	return hash
+}
 
 func (s *Server) registerActivityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/targets/{id}/ash", func(w http.ResponseWriter, r *http.Request) {
@@ -60,13 +110,169 @@ func (s *Server) registerActivityRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/v1/targets/{id}/sessions", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		now := time.Now().UnixMilli()
-		rows, err := s.store.Parquet.QueryASH(id, now-15*1000, now)
+		tsMs := parseInt64Query(r, "ts_ms", time.Now().UnixMilli())
+		windowS := parseIntQuery(r, "window_s", 15)
+		if windowS < 5 {
+			windowS = 5
+		} else if windowS > 300 {
+			windowS = 300
+		}
+		rows, err := s.store.Parquet.QueryASH(id, tsMs-int64(windowS)*1000, tsMs)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"sessions": rows})
+		writeJSON(w, http.StatusOK, map[string]any{"sessions": dedupeActiveSessions(rows), "ts_ms": tsMs, "window_s": windowS})
+	})
+
+	mux.HandleFunc("GET /api/v1/targets/{id}/sessions/{session_id}/history", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		parsedID, err := strconv.ParseInt(r.PathValue("session_id"), 10, 32)
+		if err != nil || parsedID <= 0 {
+			writeErr(w, fmt.Errorf("%w: invalid session_id", ErrValidation))
+			return
+		}
+		sessionID := int32(parsedID)
+		fromMs, toMs := parseWindow(r, time.Hour)
+		rows, err := s.store.Parquet.QueryASH(id, fromMs, toMs)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+
+		type queryAgg struct {
+			summary    sessionQuerySummary
+			waitCounts map[string]int
+		}
+
+		summary := sessionHistorySummary{
+			SessionID:     sessionID,
+			FromMs:        fromMs,
+			ToMs:          toMs,
+			WaitBreakdown: make(map[string]int),
+		}
+		samples := make([]storage.AshSample, 0)
+		byQuery := make(map[string]*queryAgg)
+
+		for _, row := range rows {
+			if row.SessionID != sessionID {
+				continue
+			}
+			samples = append(samples, row)
+			summary.TotalSamples++
+			if row.BlockingPID > 0 {
+				summary.BlockedSamples++
+			}
+			if summary.FirstSeenMs == 0 || row.TsMs < summary.FirstSeenMs {
+				summary.FirstSeenMs = row.TsMs
+			}
+			if row.TsMs > summary.LastSeenMs {
+				summary.LastSeenMs = row.TsMs
+			}
+			wc := row.WaitCategory
+			if wc == "" {
+				wc = "Unknown"
+			}
+			summary.WaitBreakdown[wc]++
+
+			normHash := normalizeSQLHash(row.SQLHash)
+			agg, ok := byQuery[normHash]
+			if !ok {
+				agg = &queryAgg{
+					summary: sessionQuerySummary{
+						SQLHash:         normHash,
+						DatabaseName:    row.DatabaseName,
+						SampleCount:     0,
+						FirstSeenMs:     row.TsMs,
+						LastSeenMs:      row.TsMs,
+						MaxDurationMs:   row.DurationMs,
+						MaxCPUMs:        row.CPUMs,
+						MaxLogicalReads: row.LogicalReads,
+						MaxMemGrantKB:   row.MemGrantKB,
+						MaxTempDBMB:     row.TempDBMB,
+					},
+					waitCounts: make(map[string]int),
+				}
+				byQuery[normHash] = agg
+			}
+			agg.summary.SampleCount++
+			if row.TsMs < agg.summary.FirstSeenMs {
+				agg.summary.FirstSeenMs = row.TsMs
+			}
+			if row.TsMs > agg.summary.LastSeenMs {
+				agg.summary.LastSeenMs = row.TsMs
+				if row.DatabaseName != "" {
+					agg.summary.DatabaseName = row.DatabaseName
+				}
+			}
+			if row.DurationMs > agg.summary.MaxDurationMs {
+				agg.summary.MaxDurationMs = row.DurationMs
+			}
+			agg.summary.TotalCPUMs += row.CPUMs
+			if row.CPUMs > agg.summary.MaxCPUMs {
+				agg.summary.MaxCPUMs = row.CPUMs
+			}
+			if row.LogicalReads > agg.summary.MaxLogicalReads {
+				agg.summary.MaxLogicalReads = row.LogicalReads
+			}
+			if row.MemGrantKB > agg.summary.MaxMemGrantKB {
+				agg.summary.MaxMemGrantKB = row.MemGrantKB
+			}
+			if row.TempDBMB > agg.summary.MaxTempDBMB {
+				agg.summary.MaxTempDBMB = row.TempDBMB
+			}
+			if row.BlockingPID > 0 {
+				agg.summary.BlockedSamples++
+			}
+			we := row.WaitEvent
+			if we == "" {
+				we = wc
+			}
+			agg.waitCounts[we]++
+		}
+
+		sort.Slice(samples, func(i, j int) bool { return samples[i].TsMs > samples[j].TsMs })
+		if len(samples) > maxSessionHistorySamples {
+			samples = samples[:maxSessionHistorySamples]
+		}
+
+		queries := make([]sessionQuerySummary, 0, len(byQuery))
+		distinctSQL := 0
+		for normHash, agg := range byQuery {
+			topWait := ""
+			topCount := -1
+			for we, cnt := range agg.waitCounts {
+				if cnt > topCount || (cnt == topCount && we < topWait) {
+					topWait = we
+					topCount = cnt
+				}
+			}
+			agg.summary.TopWaitEvent = topWait
+			if normHash != "" {
+				distinctSQL++
+				if entry, err := s.store.GetSQLText(r.Context(), id, normHash); err == nil {
+					agg.summary.SQLText = entry.SQLText
+					if agg.summary.DatabaseName == "" {
+						agg.summary.DatabaseName = entry.DatabaseName
+					}
+				}
+			}
+			queries = append(queries, agg.summary)
+		}
+		summary.DistinctSQL = distinctSQL
+
+		sort.Slice(queries, func(i, j int) bool {
+			if queries[i].LastSeenMs != queries[j].LastSeenMs {
+				return queries[i].LastSeenMs > queries[j].LastSeenMs
+			}
+			return queries[i].SampleCount > queries[j].SampleCount
+		})
+
+		writeJSON(w, http.StatusOK, map[string]any{
+			"summary": summary,
+			"queries": queries,
+			"samples": samples,
+		})
 	})
 
 	mux.HandleFunc("GET /api/v1/targets/{id}/blocking", func(w http.ResponseWriter, r *http.Request) {
@@ -166,4 +372,135 @@ func matchesASHFilter(s storage.AshSample, filters map[string]string) bool {
 		}
 	}
 	return true
+}
+
+func dedupeActiveSessions(rows []storage.AshSample) []activeSessionRow {
+	bySession := make(map[int32]activeSessionRow)
+	for _, row := range rows {
+		cur, ok := bySession[row.SessionID]
+		if !ok {
+			bySession[row.SessionID] = activeSessionRow{
+				AshSample:   row,
+				SampleCount: 1,
+				FirstSeenMs: row.TsMs,
+			}
+			continue
+		}
+		cur.SampleCount++
+		if row.TsMs < cur.FirstSeenMs {
+			cur.FirstSeenMs = row.TsMs
+		}
+		if row.TsMs >= cur.TsMs {
+			cur.AshSample = row
+		}
+		bySession[row.SessionID] = cur
+	}
+	deduped := make([]activeSessionRow, 0, len(bySession))
+	for _, row := range bySession {
+		deduped = append(deduped, row)
+	}
+	sort.Slice(deduped, func(i, j int) bool {
+		iBlocked := deduped[i].BlockingPID > 0
+		jBlocked := deduped[j].BlockingPID > 0
+		if iBlocked != jBlocked {
+			return iBlocked
+		}
+		if deduped[i].DurationMs != deduped[j].DurationMs {
+			return deduped[i].DurationMs > deduped[j].DurationMs
+		}
+		return deduped[i].SessionID < deduped[j].SessionID
+	})
+	return deduped
+}
+
+func summarizeRunningQueries(ctx context.Context, store *storage.Store, targetID string, rows []storage.AshSample) []sessionQuerySummary {
+	type queryAgg struct {
+		summary    sessionQuerySummary
+		waitCounts map[string]int
+	}
+	byQuery := make(map[string]*queryAgg)
+	for _, row := range rows {
+		normHash := normalizeSQLHash(row.SQLHash)
+		if normHash == "" {
+			continue
+		}
+		agg, ok := byQuery[normHash]
+		if !ok {
+			agg = &queryAgg{
+				summary: sessionQuerySummary{
+					SQLHash:         normHash,
+					DatabaseName:    row.DatabaseName,
+					FirstSeenMs:     row.TsMs,
+					LastSeenMs:      row.TsMs,
+					MaxDurationMs:   row.DurationMs,
+					MaxCPUMs:        row.CPUMs,
+					MaxLogicalReads: row.LogicalReads,
+					MaxMemGrantKB:   row.MemGrantKB,
+					MaxTempDBMB:     row.TempDBMB,
+				},
+				waitCounts: make(map[string]int),
+			}
+			byQuery[normHash] = agg
+		}
+		agg.summary.SampleCount++
+		if row.TsMs < agg.summary.FirstSeenMs {
+			agg.summary.FirstSeenMs = row.TsMs
+		}
+		if row.TsMs > agg.summary.LastSeenMs {
+			agg.summary.LastSeenMs = row.TsMs
+			if row.DatabaseName != "" {
+				agg.summary.DatabaseName = row.DatabaseName
+			}
+		}
+		if row.DurationMs > agg.summary.MaxDurationMs {
+			agg.summary.MaxDurationMs = row.DurationMs
+		}
+		agg.summary.TotalCPUMs += row.CPUMs
+		if row.CPUMs > agg.summary.MaxCPUMs {
+			agg.summary.MaxCPUMs = row.CPUMs
+		}
+		if row.LogicalReads > agg.summary.MaxLogicalReads {
+			agg.summary.MaxLogicalReads = row.LogicalReads
+		}
+		if row.MemGrantKB > agg.summary.MaxMemGrantKB {
+			agg.summary.MaxMemGrantKB = row.MemGrantKB
+		}
+		if row.TempDBMB > agg.summary.MaxTempDBMB {
+			agg.summary.MaxTempDBMB = row.TempDBMB
+		}
+		if row.BlockingPID > 0 {
+			agg.summary.BlockedSamples++
+		}
+		we := row.WaitEvent
+		if we == "" {
+			we = row.WaitCategory
+		}
+		agg.waitCounts[we]++
+	}
+	out := make([]sessionQuerySummary, 0, len(byQuery))
+	for normHash, agg := range byQuery {
+		topWait := ""
+		topCount := -1
+		for we, cnt := range agg.waitCounts {
+			if cnt > topCount || (cnt == topCount && we < topWait) {
+				topWait = we
+				topCount = cnt
+			}
+		}
+		agg.summary.TopWaitEvent = topWait
+		if entry, err := store.GetSQLText(ctx, targetID, normHash); err == nil {
+			agg.summary.SQLText = entry.SQLText
+			if agg.summary.DatabaseName == "" {
+				agg.summary.DatabaseName = entry.DatabaseName
+			}
+		}
+		out = append(out, agg.summary)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].MaxDurationMs != out[j].MaxDurationMs {
+			return out[i].MaxDurationMs > out[j].MaxDurationMs
+		}
+		return out[i].SampleCount > out[j].SampleCount
+	})
+	return out
 }

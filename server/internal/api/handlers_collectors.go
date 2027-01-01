@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"db-vitals/server/internal/storage"
@@ -83,17 +84,47 @@ func (s *Server) registerCollectorRoutes(mux *http.ServeMux) {
 		})
 	})
 
+	mux.HandleFunc("GET /api/v1/targets/{id}/overview", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		tsMs := parseInt64Query(r, "ts_ms", 0)
+		if tsMs <= 0 {
+			tsMs = time.Now().UnixMilli()
+		}
+		var closest *storage.ParquetSnapshot
+		if latest, err := s.store.LatestSnapshot(r.Context(), id); err == nil && latest != nil {
+			closest = snapshotToParquet(latest)
+		} else {
+			snaps, _, _ := s.store.QuerySnapshotHistory(r.Context(), id, tsMs-5*60*1000, tsMs+60*1000, "raw")
+			for i := range snaps {
+				if snaps[i].TsMs <= tsMs {
+					closest = &snaps[i]
+				}
+			}
+		}
+		waits, _ := storage.ReadStreamRange(s.store.Parquet, id, "wait_stats", tsMs-5*60*1000, tsMs, func(row storage.WaitStatRow) int64 { return row.TsMs })
+		ioRows, _ := storage.ReadStreamRange(s.store.Parquet, id, "file_io_stats", tsMs-5*60*1000, tsMs, func(row storage.FileIORow) int64 { return row.TsMs })
+		tempdb, _ := storage.ReadStreamRange(s.store.Parquet, id, "tempdb_stats", tsMs-5*60*1000, tsMs, func(row storage.TempDBStatRow) int64 { return row.TsMs })
+		ash, _ := s.store.Parquet.QueryASH(id, tsMs-60*1000, tsMs)
+		hist, topWaits, topFiles, latestTempDB, impact := s.buildOverviewData(r.Context(), id, tsMs, closest, ash, waits, ioRows, tempdb)
+		writeJSON(w, http.StatusOK, OverviewPayload{
+			TargetID:       id,
+			TsMs:           tsMs,
+			Snapshot:       closest,
+			History:        hist,
+			TopWaits:       topWaits,
+			TopFiles:       topFiles,
+			TempDB:         latestTempDB,
+			ObserverImpact: impact,
+		})
+	})
+
 	mux.HandleFunc("GET /api/v1/targets/{id}/playback/{ts_ms}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		tsMs := parseInt64Query(r, "ts_ms", 0)
 		if v := r.PathValue("ts_ms"); v != "" {
-			var parsed int64
-			for _, ch := range v {
-				if ch >= '0' && ch <= '9' {
-					parsed = parsed*10 + int64(ch-'0')
-				}
+			if parsed, err := strconv.ParseInt(v, 10, 64); err == nil && parsed > 0 {
+				tsMs = parsed
 			}
-			tsMs = parsed
 		}
 		if tsMs <= 0 {
 			tsMs = time.Now().UnixMilli()
@@ -105,23 +136,52 @@ func (s *Server) registerCollectorRoutes(mux *http.ServeMux) {
 				closest = &snaps[i]
 			}
 		}
+		if closest == nil {
+			// Fall back to automatic rollup resolution for older windows (>6h).
+			rollSnaps, _, _ := s.store.QuerySnapshotHistory(r.Context(), id, tsMs-3600*1000, tsMs+3600*1000, "")
+			for i := range rollSnaps {
+				if rollSnaps[i].TsMs <= tsMs {
+					closest = &rollSnaps[i]
+				}
+			}
+			if closest == nil && len(rollSnaps) > 0 {
+				closest = &rollSnaps[0]
+			}
+		}
 		alarms, _ := s.store.ListAlarms(r.Context(), id, "", "", tsMs-3600*1000, tsMs, 100)
 		waits, _ := storage.ReadStreamRange(s.store.Parquet, id, "wait_stats", tsMs-5*60*1000, tsMs, func(row storage.WaitStatRow) int64 { return row.TsMs })
 		ioRows, _ := storage.ReadStreamRange(s.store.Parquet, id, "file_io_stats", tsMs-5*60*1000, tsMs, func(row storage.FileIORow) int64 { return row.TsMs })
 		tempdb, _ := storage.ReadStreamRange(s.store.Parquet, id, "tempdb_stats", tsMs-5*60*1000, tsMs, func(row storage.TempDBStatRow) int64 { return row.TsMs })
 		grants, _ := storage.ReadStreamRange(s.store.Parquet, id, "memory_grants", tsMs-5*60*1000, tsMs, func(row storage.MemoryGrantRow) int64 { return row.TsMs })
 		ash, _ := s.store.Parquet.QueryASH(id, tsMs-60*1000, tsMs)
+		ashWindow, _ := s.store.Parquet.QueryASH(id, tsMs-15*1000, tsMs)
+		sessions := dedupeActiveSessions(ashWindow)
+		runningQueries := summarizeRunningQueries(r.Context(), s.store, id, ashWindow)
+		blocking := make([]activeSessionRow, 0)
+		for _, sess := range sessions {
+			if sess.BlockingPID > 0 {
+				blocking = append(blocking, sess)
+			}
+		}
+		hist, topWaits, topFiles, _, impact := s.buildOverviewData(r.Context(), id, tsMs, closest, ash, waits, ioRows, tempdb)
 
 		writeJSON(w, http.StatusOK, map[string]any{
-			"target_id":     id,
-			"ts_ms":         tsMs,
-			"snapshot":      closest,
-			"alarms":        alarms,
-			"waits":         waits,
-			"file_io":       ioRows,
-			"tempdb":        tempdb,
-			"memory_grants": grants,
-			"ash_count":     len(ash),
+			"target_id":       id,
+			"ts_ms":           tsMs,
+			"snapshot":        closest,
+			"alarms":          alarms,
+			"waits":           waits,
+			"file_io":         ioRows,
+			"tempdb":          tempdb,
+			"memory_grants":   grants,
+			"ash_count":       len(ash),
+			"sessions":        sessions,
+			"running_queries": runningQueries,
+			"blocking":        blocking,
+			"history":         hist,
+			"top_waits":       topWaits,
+			"top_files":       topFiles,
+			"observer_impact": impact,
 		})
 	})
 }

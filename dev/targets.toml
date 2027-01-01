@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MPL-2.0
+# Local Load Simulator bootstrap targets for db-vitals (--config-file=dev/targets.toml).
+#
+# Never put plaintext passwords or DSNs in this file. Each target references an
+# environment variable matching DB_VITALS_TARGET_* (or <NAME>_FILE pointing to a
+# 0600 regular file). Configure those in gitignored .env.local or your shell:
+#
+#   DB_VITALS_TARGET_PG_DSN="postgres://dbvitals_ro:<password>@127.0.0.1:15432/pagila?sslmode=require"
+#   DB_VITALS_TARGET_MSSQL_DSN="sqlserver://dbvitals_ro:<password>@127.0.0.1:11433?database=Northwind&encrypt=true&TrustServerCertificate=true"
+
+[[groups]]
+id = "dev-sim"
+name = "Local Load Simulator"
+description = "Loopback sample databases managed by dev/compose.yml"
+
+[[targets]]
+id = "local-pagila"
+group_id = "dev-sim"
+name = "Local PostgreSQL 19 (Pagila)"
+engine = "postgres"
+platform = "onprem"
+dsn_env_var = "DB_VITALS_TARGET_PG_DSN"
+tls_mode = "require"
+host_telemetry_kind = "none"
+poll_interval_s = 5
+enabled = true
+
+[[targets]]
+id = "local-northwind"
+group_id = "dev-sim"
+name = "Local SQL Server 2025 (Northwind)"
+engine = "mssql"
+platform = "onprem"
+dsn_env_var = "DB_VITALS_TARGET_MSSQL_DSN"
+# Dev container uses a self-signed TLS certificate; db-vitals flags this in Health Checks.
+tls_mode = "trust-cert-unsafe"
+host_telemetry_kind = "none"
+poll_interval_s = 5
+enabled = true

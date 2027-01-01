@@ -54,15 +54,17 @@ All routes are served under `/api/v1/` via Go's standard `http.ServeMux` ([`serv
 | `POST` | `/api/v1/targets/{id}/collectors/{name}/run` | Trigger immediate read-only collector run. |
 | `GET` | `/api/v1/targets/{id}/stream?ticket=...` | Typed SSE stream (15s `: ping` heartbeats). |
 | `GET` | `/api/v1/targets/{id}/history` | Hot + cold snapshot history (`?from=&to=&resolution=auto\|raw\|5m\|1h`; `raw <= 6h`). |
-| `GET` | `/api/v1/targets/{id}/playback/{ts_ms}` | Synchronized point-in-time state for Incident Playback. |
+| `GET` | `/api/v1/targets/{id}/overview` | Data-flow overview bundle (`snapshot`, 15m `history` sparklines, `top_waits`, `top_files`, `tempdb`, and `observer_impact` attributing CPU/requests/sessions/reads/blocking directly to `db-vitals`). |
+| `GET` | `/api/v1/targets/{id}/playback/{ts_ms}` | Synchronized point-in-time state for Incident Playback (`snapshot` with rollup fallback, `history`, `top_waits`, `top_files`, `observer_impact`, `alarms`, `waits`, `file_io`, `tempdb`, `memory_grants`, `sessions`, `running_queries`, `blocking`, `ash_count`). |
+| `GET` | `/metrics` | Prometheus `0.0.4` scrape endpoint (same auth/loopback policy as `/api/v1/*`; zero secrets or SQL literals). |
 
 ### Activity, Queries, Resources, Ops, Intelligence & Alarms
 | Group | Routes |
 | --- | --- |
-| Activity & Waits | `GET /targets/{id}/ash` (`group_by`, `filter=k:v,...`), `/sessions`, `/blocking`, `/waits`, `/perfmon` |
+| Activity & Waits | `GET /targets/{id}/ash` (`group_by`, `filter=k:v,...`), `/sessions` (`?ts_ms=&window_s=`), `/sessions/{session_id}/history`, `/blocking`, `/waits`, `/perfmon` |
 | Queries & Plans | `GET /targets/{id}/queries`, `/sql/{hash}`, `/sql/{hash}/repro`, `/plans/{plan_id}/download`, `/plans/{plan_id}/insights`, `/plans/diff?a=&b=`; `POST /sql/{hash}/fetch-plan` |
 | Resources | `GET /targets/{id}/memory`, `/tempdb`, `/file-io`, `/host` |
-| Operations | `GET /targets/{id}/databases`, `/hadr`, `/jobs`, `/services`, `/error-log`, `/indexes`, `/events`, `/events/{event_id}/export` |
+| Operations | `GET /targets/{id}/databases`, `/table-growth` (`latest_only`), `/schema-objects` (`diff_only`), `/index-usage` (`aggregate`), `/hadr`, `/jobs`, `/services`, `/error-log`, `/indexes`, `/events`, `/events/{event_id}/export` |
 | Intel & FinOps | `GET /targets/{id}/config`, `/health-checks`, `/reports/{type}?format=json\|csv\|html`, `/finops/profile`, `/finops/insights`; `POST /health-checks/run`; `PUT /finops/profile` |
 | Alarms & Admin | `GET /alarms`, `POST /alarms/{id}/snooze`, `POST /alarms/{id}/acknowledge`; `GET/PUT /targets/{id}/thresholds`; `GET /targets/{id}/baselines`; CRUD on `/alarm-templates` (+ `POST /{id}/apply`), `/blackouts`, `/notifications` (+ `POST /{id}/test`) |
 

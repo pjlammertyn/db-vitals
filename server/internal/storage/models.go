@@ -404,6 +404,36 @@ type DatabaseSpaceRow struct {
 	AutovacuumAge    int64   `parquet:"autovacuum_age" json:"autovacuum_age"`
 }
 
+type TableGrowthRow struct {
+	TsMs            int64   `parquet:"ts_ms,delta" json:"ts_ms"`
+	DatabaseName    string  `parquet:"database_name,dict" json:"database_name"`
+	SchemaName      string  `parquet:"schema_name,dict" json:"schema_name"`
+	TableName       string  `parquet:"table_name,dict" json:"table_name"`
+	RowCount        int64   `parquet:"row_count" json:"row_count"`
+	ReservedMB      float64 `parquet:"reserved_mb" json:"reserved_mb"`
+	DataMB          float64 `parquet:"data_mb" json:"data_mb"`
+	IndexMB         float64 `parquet:"index_mb" json:"index_mb"`
+	UnusedMB        float64 `parquet:"unused_mb" json:"unused_mb"`
+	RowsDelta       int64   `parquet:"rows_delta" json:"rows_delta"`
+	ReservedMBDelta float64 `parquet:"reserved_mb_delta" json:"reserved_mb_delta"`
+}
+
+type IndexUsageRow struct {
+	TsMs         int64   `parquet:"ts_ms,delta" json:"ts_ms"`
+	DatabaseName string  `parquet:"database_name,dict" json:"database_name"`
+	SchemaName   string  `parquet:"schema_name,dict" json:"schema_name"`
+	TableName    string  `parquet:"table_name,dict" json:"table_name"`
+	IndexName    string  `parquet:"index_name,dict" json:"index_name"`
+	ReadsDelta   int64   `parquet:"reads_delta" json:"reads_delta"`
+	WritesDelta  int64   `parquet:"writes_delta" json:"writes_delta"`
+	SeeksDelta   int64   `parquet:"seeks_delta" json:"seeks_delta"`
+	ScansDelta   int64   `parquet:"scans_delta" json:"scans_delta"`
+	LookupsDelta int64   `parquet:"lookups_delta" json:"lookups_delta"`
+	TotalReads   int64   `parquet:"total_reads" json:"total_reads"`
+	TotalWrites  int64   `parquet:"total_writes" json:"total_writes"`
+	SizeMB       float64 `parquet:"size_mb" json:"size_mb"`
+}
+
 type HostTelemetryRow struct {
 	TsMs           int64   `parquet:"ts_ms,delta" json:"ts_ms"`
 	HostCPUPct     float64 `parquet:"host_cpu_pct" json:"host_cpu_pct"`

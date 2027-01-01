@@ -3,6 +3,7 @@ module db-vitals/server
 go 1.27.5
 
 require (
+	github.com/BurntSushi/toml v1.6.0
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/microsoft/go-mssqldb v1.12.0
 	github.com/parquet-go/parquet-go v0.34.2

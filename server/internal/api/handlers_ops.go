@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -105,6 +106,106 @@ func (s *Server) registerOpsRoutes(mux *http.ServeMux) {
 		var items any = []any{}
 		_ = json.Unmarshal([]byte(raw), &items)
 		writeJSON(w, http.StatusOK, map[string]any{"view": view, "captured_at_ms": ts, "items": items})
+	})
+
+	mux.HandleFunc("GET /api/v1/targets/{id}/table-growth", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		fromMs, toMs := parseWindow(r, 24*time.Hour)
+		latestOnly := r.URL.Query().Get("latest_only") != "false"
+		rows, err := storage.ReadStreamRange(s.store.Parquet, id, "table_growth", fromMs, toMs, func(row storage.TableGrowthRow) int64 { return row.TsMs })
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if !latestOnly {
+			sort.Slice(rows, func(i, j int) bool { return rows[i].TsMs > rows[j].TsMs })
+			writeJSON(w, http.StatusOK, rows)
+			return
+		}
+		byTable := make(map[string]storage.TableGrowthRow)
+		for _, row := range rows {
+			key := row.DatabaseName + "." + row.SchemaName + "." + row.TableName
+			cur, ok := byTable[key]
+			if !ok {
+				byTable[key] = row
+				continue
+			}
+			netRows := cur.RowsDelta + row.RowsDelta
+			netMB := cur.ReservedMBDelta + row.ReservedMBDelta
+			if row.TsMs >= cur.TsMs {
+				cur = row
+			}
+			cur.RowsDelta = netRows
+			cur.ReservedMBDelta = netMB
+			byTable[key] = cur
+		}
+		out := make([]storage.TableGrowthRow, 0, len(byTable))
+		for _, row := range byTable {
+			out = append(out, row)
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].ReservedMB > out[j].ReservedMB })
+		writeJSON(w, http.StatusOK, out)
+	})
+
+	mux.HandleFunc("GET /api/v1/targets/{id}/schema-objects", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		diffOnly := r.URL.Query().Get("diff_only") == "true"
+		rows, err := s.store.ListConfigSnapshots(r.Context(), id, "schema_object", diffOnly)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, rows)
+	})
+
+	mux.HandleFunc("GET /api/v1/targets/{id}/index-usage", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		fromMs, toMs := parseWindow(r, 24*time.Hour)
+		aggregate := r.URL.Query().Get("aggregate") != "false"
+		rows, err := storage.ReadStreamRange(s.store.Parquet, id, "index_usage_history", fromMs, toMs, func(row storage.IndexUsageRow) int64 { return row.TsMs })
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if !aggregate {
+			sort.Slice(rows, func(i, j int) bool { return rows[i].TsMs > rows[j].TsMs })
+			writeJSON(w, http.StatusOK, rows)
+			return
+		}
+		byIdx := make(map[string]storage.IndexUsageRow)
+		for _, row := range rows {
+			key := row.DatabaseName + "." + row.SchemaName + "." + row.TableName + "." + row.IndexName
+			cur, ok := byIdx[key]
+			if !ok {
+				byIdx[key] = row
+				continue
+			}
+			readsD := cur.ReadsDelta + row.ReadsDelta
+			writesD := cur.WritesDelta + row.WritesDelta
+			seeksD := cur.SeeksDelta + row.SeeksDelta
+			scansD := cur.ScansDelta + row.ScansDelta
+			lookupsD := cur.LookupsDelta + row.LookupsDelta
+			if row.TsMs >= cur.TsMs {
+				cur = row
+			}
+			cur.ReadsDelta = readsD
+			cur.WritesDelta = writesD
+			cur.SeeksDelta = seeksD
+			cur.ScansDelta = scansD
+			cur.LookupsDelta = lookupsD
+			byIdx[key] = cur
+		}
+		out := make([]storage.IndexUsageRow, 0, len(byIdx))
+		for _, row := range byIdx {
+			out = append(out, row)
+		}
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].ReadsDelta != out[j].ReadsDelta {
+				return out[i].ReadsDelta > out[j].ReadsDelta
+			}
+			return out[i].TotalReads > out[j].TotalReads
+		})
+		writeJSON(w, http.StatusOK, out)
 	})
 
 	mux.HandleFunc("GET /api/v1/targets/{id}/events", func(w http.ResponseWriter, r *http.Request) {

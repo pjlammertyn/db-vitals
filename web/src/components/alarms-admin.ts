@@ -4,6 +4,7 @@ import { SignalWatcher } from '@lit-labs/signals';
 import { activeTargetId, securityStatus, targetsList } from '../state/store';
 import type { Alarm, CollectorHealthRow, Target } from '../state/types';
 import { apiFetch } from '../api/client';
+import type { DataTableColumn } from './dv-data-table-helper';
 
 @customElement('alarms-admin')
 export class AlarmsAdmin extends SignalWatcher(LitElement) {
@@ -24,6 +25,57 @@ export class AlarmsAdmin extends SignalWatcher(LitElement) {
   override connectedCallback() {
     super.connectedCallback();
     void this.load();
+  }
+
+  private alarmColumns(): DataTableColumn<Alarm>[] {
+    return [
+      { id: 'target_id', label: 'Target', defaultWidth: 145 },
+      {
+        id: 'severity',
+        label: 'Severity',
+        defaultWidth: 105,
+        render: (a) => html`<span class="badge badge-${a.severity === 'critical' || a.severity === 'high' ? 'critical' : 'warning'}">${a.severity}</span>`,
+      },
+      { id: 'state', label: 'State', defaultWidth: 115 },
+      { id: 'summary', label: 'Summary', defaultWidth: 320 },
+      {
+        id: 'actions',
+        label: 'Actions',
+        defaultWidth: 170,
+        sortable: false,
+        render: (a) => html`
+          <button class="btn" type="button" @click=${() => void this.snooze(a.id)}>Snooze 1h</button>
+          <button class="btn" type="button" @click=${() => void this.ack(a.id)}>Ack</button>
+        `,
+      },
+    ];
+  }
+
+  private healthColumns(): DataTableColumn<CollectorHealthRow>[] {
+    return [
+      { id: 'collector_name', label: 'Collector', defaultWidth: 190 },
+      { id: 'status', label: 'Status', defaultWidth: 105 },
+      { id: 'duration_ms', label: 'Duration ms', defaultWidth: 115, type: 'number', align: 'end' },
+      { id: 'rows_collected', label: 'Rows', defaultWidth: 95, type: 'number', align: 'end' },
+      {
+        id: 'error_message',
+        label: 'Code / Error',
+        defaultWidth: 320,
+        render: (r) => `${r.error_code} ${r.error_message}`.trim() || '—',
+        title: (r) => `${r.error_code} ${r.error_message}`.trim(),
+        searchValue: (r) => `${r.error_code} ${r.error_message}`,
+      },
+    ];
+  }
+
+  private auditColumns(): DataTableColumn<Record<string, unknown>>[] {
+    return [
+      { id: 'ts_ms', label: 'Time', defaultWidth: 195, type: 'date', render: (e) => new Date(Number(e['ts_ms'] ?? 0)).toISOString() },
+      { id: 'actor', label: 'Actor', defaultWidth: 120 },
+      { id: 'action', label: 'Action', defaultWidth: 185 },
+      { id: 'resource_id', label: 'Resource', defaultWidth: 160 },
+      { id: 'outcome', label: 'Outcome', defaultWidth: 100 },
+    ];
   }
 
   private async load() {
@@ -90,27 +142,16 @@ export class AlarmsAdmin extends SignalWatcher(LitElement) {
 
         ${this.tab === 'alarms'
           ? html`
-              <div class="table-wrapper" tabindex="0" role="region" aria-label="Alarms">
-                <table>
-                  <thead><tr><th>Target</th><th>Severity</th><th>State</th><th>Summary</th><th>Actions</th></tr></thead>
-                  <tbody>
-                    ${this.alarms.map(
-                      (a) => html`
-                        <tr>
-                          <td>${a.target_id}</td>
-                          <td><span class="badge badge-${a.severity === 'critical' || a.severity === 'high' ? 'critical' : 'warning'}">${a.severity}</span></td>
-                          <td>${a.state}</td>
-                          <td>${a.summary}</td>
-                          <td>
-                            <button class="btn" type="button" @click=${() => void this.snooze(a.id)}>Snooze 1h</button>
-                            <button class="btn" type="button" @click=${() => void this.ack(a.id)}>Ack</button>
-                          </td>
-                        </tr>
-                      `,
-                    )}
-                  </tbody>
-                </table>
-              </div>
+              <dv-data-table
+                caption="Alarms"
+                storageKey="admin-alarms"
+                .columns=${this.alarmColumns()}
+                .rows=${this.alarms}
+                defaultSortKey="severity"
+                defaultSortDir="asc"
+                rowKey="id"
+                emptyText="No alarms."
+              ></dv-data-table>
             `
           : this.tab === 'targets'
             ? html`
@@ -128,14 +169,16 @@ export class AlarmsAdmin extends SignalWatcher(LitElement) {
               `
             : this.tab === 'health'
               ? html`
-                  <div class="table-wrapper" tabindex="0" role="region" aria-label="Collection health">
-                    <table>
-                      <thead><tr><th>Collector</th><th>Status</th><th>Duration ms</th><th>Rows</th><th>Code / Error</th></tr></thead>
-                      <tbody>
-                        ${this.runs.map((r) => html`<tr><td>${r.collector_name}</td><td>${r.status}</td><td>${r.duration_ms}</td><td>${r.rows_collected}</td><td>${r.error_code} ${r.error_message}</td></tr>`)}
-                      </tbody>
-                    </table>
-                  </div>
+                  <dv-data-table
+                    caption="Collection health"
+                    storageKey="admin-collection-health"
+                    .columns=${this.healthColumns()}
+                    .rows=${this.runs}
+                    defaultSortKey="duration_ms"
+                    defaultSortDir="desc"
+                    rowKey="id"
+                    emptyText="No collector runs recorded."
+                  ></dv-data-table>
                 `
               : html`
                   ${sec
@@ -148,14 +191,16 @@ export class AlarmsAdmin extends SignalWatcher(LitElement) {
                         </div>
                       `
                     : ''}
-                  <div class="table-wrapper" tabindex="0" role="region" aria-label="Security audit log">
-                    <table>
-                      <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Resource</th><th>Outcome</th></tr></thead>
-                      <tbody>
-                        ${this.auditLog.map((e) => html`<tr><td>${new Date(Number(e['ts_ms'] ?? 0)).toISOString()}</td><td>${String(e['actor'] ?? '')}</td><td>${String(e['action'] ?? '')}</td><td>${String(e['resource_id'] ?? '')}</td><td>${String(e['outcome'] ?? '')}</td></tr>`)}
-                      </tbody>
-                    </table>
-                  </div>
+                  <dv-data-table
+                    caption="Security audit log"
+                    storageKey="admin-audit-log"
+                    .columns=${this.auditColumns()}
+                    .rows=${this.auditLog}
+                    defaultSortKey="ts_ms"
+                    defaultSortDir="desc"
+                    .getRowKey=${(e: Record<string, unknown>, i: number) => `${String(e['ts_ms'] ?? '')}:${i}`}
+                    emptyText="No audit log entries."
+                  ></dv-data-table>
                 `}
       </div>
     `;

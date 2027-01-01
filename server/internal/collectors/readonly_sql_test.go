@@ -110,8 +110,8 @@ func TestStaticReadOnlySQLAndSSHGuards(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if embeddedCount < 83 {
-		t.Fatalf("expected at least 83 embedded .sql files, found %d", embeddedCount)
+	if embeddedCount < 85 {
+		t.Fatalf("expected at least 85 embedded .sql files, found %d", embeddedCount)
 	}
 
 	// 3. Verify disk sql/ matches embeddedSQLFS count (no stray un-embedded .sql files).
@@ -299,5 +299,28 @@ func TestPlanInsightsDiffDeadlockSignatureAndTempDBClassifier(t *testing.T) {
 		if got := ClassifyTempDBWaitResource(tc.wt, tc.res); got != tc.want {
 			t.Errorf("ClassifyTempDBWaitResource(%q, %q) = %q, want %q", tc.wt, tc.res, got, tc.want)
 		}
+	}
+}
+
+func TestMSSQLOverviewRequestsFiltersUserSessions(t *testing.T) {
+	for _, want := range []string{
+		"sys.dm_exec_sessions",
+		"is_user_process = 1",
+		"@@SPID",
+		"ISNULL(SUM(",
+		"'db-vitals'",
+	} {
+		if !strings.Contains(sqlMSSQLOverviewRequests, want) {
+			t.Errorf("sqlMSSQLOverviewRequests missing %q: %s", want, sqlMSSQLOverviewRequests)
+		}
+	}
+	if !strings.Contains(sqlMSSQLOverviewCPU, "RING_BUFFER_SCHEDULER_MONITOR") || !strings.Contains(sqlMSSQLOverviewCPU, "cpu_count") {
+		t.Fatalf("sqlMSSQLOverviewCPU missing expected ring buffer/cpu_count markers: %s", sqlMSSQLOverviewCPU)
+	}
+	if !strings.Contains(sqlMSSQLOverviewBCHR, "Buffer cache hit ratio") {
+		t.Fatalf("sqlMSSQLOverviewBCHR missing expected counter name: %s", sqlMSSQLOverviewBCHR)
+	}
+	if !strings.Contains(sqlPGOverviewActivity, "'db-vitals'") || !strings.Contains(sqlPGOverviewActivity, "application_name") {
+		t.Fatalf("sqlPGOverviewActivity missing expected application_name='db-vitals' marker: %s", sqlPGOverviewActivity)
 	}
 }

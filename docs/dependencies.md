@@ -15,6 +15,7 @@
 | `github.com/microsoft/go-mssqldb` | `v1.12.0` | SQL Server read-only collector driver (On-Prem, Azure SQL DB/MI, AWS RDS) and `loadsim` test driver. |
 | `github.com/jackc/pgx/v5` | `v5.14.1` | PostgreSQL read-only collector driver (PG 12–17+, RDS/Aurora, Cloud SQL, Azure Flexible) and `loadsim` test driver. |
 | `golang.org/x/crypto` | `v0.62.0` | Opt-in `linux_ssh` host telemetry client with mandatory SHA-256 host-key pinning. |
+| `github.com/BurntSushi/toml` | `v1.6.0` | Pure-Go zero-dependency TOML parser for `--config-file` bootstrap configs. |
 
 All other subsystems (HTTP server, TLS/mTLS, AES-256-GCM, HMAC-SHA256, SMTP, XML/JSON/CSV, structured logging, embed) use the Go `1.27` standard library. Windows WinRM, VMware vSphere REST, and Hyper-V opt-in telemetry use `net/http` + `crypto/tls` with no vendor SDKs.
 
