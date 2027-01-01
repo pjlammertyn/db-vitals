@@ -33,14 +33,15 @@ podman network create dbvitals-sim-net
 # 2. Start PostgreSQL 19 with Pagila preloaded
 podman run -d --name dbvitals-pg \
   --network dbvitals-sim-net --network-alias postgres \
+  --cpus=2 --memory=1g --shm-size=256m \
   -p 127.0.0.1:15432:5432 \
   -e POSTGRES_DB=pagila \
   -e POSTGRES_USER=postgres \
   -e POSTGRES_PASSWORD=dev_only_postgres_pass \
-  -v "$(pwd)/dev/init-postgres.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro,Z" \
-  -v "$(pwd)/dev/seed-postgres-pagila.sql:/docker-entrypoint-initdb.d/02-pagila.sql:ro,Z" \
+  -v "$(pwd)/dev/init-postgres.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro,z" \
+  -v "$(pwd)/dev/seed-postgres-pagila.sql:/docker-entrypoint-initdb.d/02-pagila.sql:ro,z" \
   docker.io/library/postgres:19-alpine \
-  postgres -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c track_io_timing=on
+  postgres -c shared_buffers=256MB -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c track_io_timing=on
 
 # Wait until ready over TCP (avoid matching the temporary initdb Unix socket)
 podman exec dbvitals-pg pg_isready -h 127.0.0.1 -U postgres -d pagila
@@ -48,39 +49,50 @@ podman exec dbvitals-pg pg_isready -h 127.0.0.1 -U postgres -d pagila
 # 3. Start SQL Server 2025 Express and preload Northwind
 podman run -d --name dbvitals-mssql \
   --network dbvitals-sim-net --network-alias mssql \
+  --cpus=2 --memory=3g \
   -p 127.0.0.1:11433:1433 \
   -e ACCEPT_EULA=Y \
   -e MSSQL_PID=Express \
+  -e MSSQL_MEMORY_LIMIT_MB=2048 \
   -e 'MSSQL_SA_PASSWORD=DevOnly!Pass123' \
-  -v "$(pwd)/dev/init-mssql.sql:/opt/db-vitals-init/init-mssql.sql:ro,Z" \
-  -v "$(pwd)/dev/seed-mssql-northwind.sql:/opt/db-vitals-init/seed-mssql-northwind.sql:ro,Z" \
   mcr.microsoft.com/mssql/server:2025-latest
 
-# Wait ~15-20s for SQL Server startup, then create roles & seed Northwind
-podman exec dbvitals-mssql /opt/mssql-tools18/bin/sqlcmd \
-  -S 127.0.0.1 -U sa -P 'DevOnly!Pass123' -C -b \
-  -i /opt/db-vitals-init/init-mssql.sql
-podman exec dbvitals-mssql /opt/mssql-tools18/bin/sqlcmd \
-  -S 127.0.0.1 -U sa -P 'DevOnly!Pass123' -C -b \
-  -i /opt/db-vitals-init/seed-mssql-northwind.sql
+# Wait ~15-20s for SQL Server startup, then create roles & seed Northwind over stdin
+# (avoids SELinux bind-mount relabeling conflicts with other containers)
+podman exec -i dbvitals-mssql /opt/mssql-tools18/bin/sqlcmd \
+  -S 127.0.0.1 -U sa -P 'DevOnly!Pass123' -C -b < dev/init-mssql.sql
+podman exec -i dbvitals-mssql /opt/mssql-tools18/bin/sqlcmd \
+  -S 127.0.0.1 -U sa -P 'DevOnly!Pass123' -C -b < dev/seed-mssql-northwind.sql
 
-# 4. Build and run the hardened Load Simulator Web GUI container
-podman build -f dev/loadsim.Containerfile -t localhost/db-vitals-loadsim:dev .
+# 4a. Pull the prebuilt Load Simulator image from GitHub Container Registry
+#     (https://github.com/pjlammertyn/db-vitals/pkgs/container/db-vitals-loadsim)
+#     Use :latest for tagged releases, or :edge for the latest main build.
+LOADSIM_IMAGE="ghcr.io/pjlammertyn/db-vitals-loadsim:edge"
+podman pull "$LOADSIM_IMAGE"
+
+# 4b. Or build locally from source instead:
+# LOADSIM_IMAGE="localhost/db-vitals-loadsim:dev"
+# podman build -f dev/loadsim.Containerfile -t "$LOADSIM_IMAGE" .
+
+# Run the hardened Load Simulator Web GUI container
 podman run -d --name dbvitals-loadsim \
   --network dbvitals-sim-net \
+  --cpus=1 --memory=256m \
   -p 127.0.0.1:18080:18080 \
   --read-only \
   --cap-drop=ALL \
   --security-opt=no-new-privileges:true \
   -e LOADSIM_PG_DSN="postgres://dbvitals_sim:dev_only_sim_pass@postgres:5432/pagila?sslmode=disable" \
   -e LOADSIM_MSSQL_DSN="sqlserver://dbvitals_sim:DevOnly%21SimPass123@mssql:1433?database=Northwind&encrypt=true&TrustServerCertificate=true" \
-  localhost/db-vitals-loadsim:dev \
+  "$LOADSIM_IMAGE" \
   --http-addr=0.0.0.0:18080 \
   --web-dir=/srv/loadsim-web \
   --allowed-hosts=postgres,mssql
 ```
 
-*(Note: `:ro,Z` handles SELinux relabeling cleanly on Fedora/RHEL/rootless Podman.)*
+*(Single-database mode: omit either `-e LOADSIM_PG_DSN=...` or `-e LOADSIM_MSSQL_DSN=...` — and skip starting the unused database container — to show and test only PostgreSQL or only SQL Server. In legacy CLI mode, setting only one of those env vars also auto-selects `--engine`.)*
+
+*(Note: `:ro,z` applies a shared SELinux label so read-only mounts do not conflict with other containers mounting the repo, unlike exclusive `:ro,Z`.)*
 
 ---
 

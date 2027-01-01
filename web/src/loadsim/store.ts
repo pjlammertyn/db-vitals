@@ -111,8 +111,12 @@ function applyState(payload: StatePayload) {
     presets.set(payload.presets);
   }
   const curId = selectedTargetId.get();
-  if (payload.targets.length > 0 && !payload.targets.some((t) => t.id === curId)) {
-    selectedTargetId.set(payload.targets[0].id);
+  if (payload.targets.length > 0) {
+    const cur = payload.targets.find((t) => t.id === curId);
+    const firstConfigured = payload.targets.find((t) => t.configured);
+    if (!cur || (!cur.configured && firstConfigured)) {
+      selectedTargetId.set((firstConfigured ?? payload.targets[0]).id);
+    }
   }
 }
 

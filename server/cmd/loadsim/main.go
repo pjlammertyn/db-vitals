@@ -128,8 +128,18 @@ func run(cfg simConfig) error {
 	}
 
 	cfg.engine = strings.ToLower(strings.TrimSpace(cfg.engine))
+	if cfg.engine == "" {
+		pgSet := os.Getenv("LOADSIM_PG_DSN") != "" || os.Getenv("LOADSIM_PG_DSN_FILE") != ""
+		msSet := os.Getenv("LOADSIM_MSSQL_DSN") != "" || os.Getenv("LOADSIM_MSSQL_DSN_FILE") != ""
+		switch {
+		case pgSet && !msSet:
+			cfg.engine = "postgres"
+		case msSet && !pgSet:
+			cfg.engine = "mssql"
+		}
+	}
 	if cfg.engine != "postgres" && cfg.engine != "mssql" {
-		return errors.New("specify --http-addr for Web GUI mode or --engine=postgres|mssql for CLI mode")
+		return errors.New("specify --http-addr for Web GUI mode or --engine=postgres|mssql (or set only one of LOADSIM_PG_DSN / LOADSIM_MSSQL_DSN) for CLI mode")
 	}
 	cfg.profile = strings.ToLower(strings.TrimSpace(cfg.profile))
 	switch cfg.profile {

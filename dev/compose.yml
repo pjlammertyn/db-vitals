@@ -26,8 +26,8 @@ services:
       POSTGRES_USER: "postgres"
       POSTGRES_PASSWORD: "dev_only_postgres_pass"
     volumes:
-      - ./init-postgres.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro,Z
-      - ./seed-postgres-pagila.sql:/docker-entrypoint-initdb.d/02-pagila.sql:ro,Z
+      - ./init-postgres.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro,z
+      - ./seed-postgres-pagila.sql:/docker-entrypoint-initdb.d/02-pagila.sql:ro,z
     ports:
       - "127.0.0.1:15432:5432"
     healthcheck:
@@ -59,8 +59,8 @@ services:
     environment:
       ACCEPT_EULA: "Y"
     volumes:
-      - ./init-mssql.sql:/opt/db-vitals-init/init-mssql.sql:ro,Z
-      - ./seed-mssql-northwind.sql:/opt/db-vitals-init/seed-mssql-northwind.sql:ro,Z
+      - ./init-mssql.sql:/opt/db-vitals-init/init-mssql.sql:ro,z
+      - ./seed-mssql-northwind.sql:/opt/db-vitals-init/seed-mssql-northwind.sql:ro,z
     entrypoint:
       - "/bin/bash"
       - "-ec"

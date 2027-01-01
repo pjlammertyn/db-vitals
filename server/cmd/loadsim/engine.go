@@ -1310,17 +1310,27 @@ type Controller struct {
 }
 
 func newController(rootCtx context.Context, pgDSN, mssqlDSN string, autostart bool) *Controller {
+	pgDSN = strings.TrimSpace(pgDSN)
+	mssqlDSN = strings.TrimSpace(mssqlDSN)
 	initCfg := defaultTargetConfig()
 	if autostart {
 		p, _ := presetByID("oltp_balanced")
 		initCfg = p.Config
 	}
 	c := &Controller{byID: make(map[string]*TargetRunner, 2)}
-	pg := newTargetRunner(rootCtx, "postgres", "PostgreSQL", "postgres", "pagila", pgDSN, initCfg)
-	ms := newTargetRunner(rootCtx, "mssql", "SQL Server", "mssql", "Northwind", mssqlDSN, initCfg)
-	c.targets = []*TargetRunner{pg, ms}
-	c.byID[pg.id] = pg
-	c.byID[ms.id] = ms
+	// When only one DSN is provided, expose only that engine tab; when neither is set,
+	// keep both visible as unconfigured so the UI explains setup status clearly.
+	includeAll := pgDSN == "" && mssqlDSN == ""
+	if includeAll || pgDSN != "" {
+		pg := newTargetRunner(rootCtx, "postgres", "PostgreSQL", "postgres", "pagila", pgDSN, initCfg)
+		c.targets = append(c.targets, pg)
+		c.byID[pg.id] = pg
+	}
+	if includeAll || mssqlDSN != "" {
+		ms := newTargetRunner(rootCtx, "mssql", "SQL Server", "mssql", "Northwind", mssqlDSN, initCfg)
+		c.targets = append(c.targets, ms)
+		c.byID[ms.id] = ms
+	}
 	return c
 }
 

@@ -220,8 +220,12 @@ export class LoadsimApp extends SignalWatcher(LitElement) {
         </span>
         <span class="badge">Total QPS: ${aggregateQps.get().toFixed(1)}</span>
         <span class="spacer"></span>
-        <button class="btn btn-success" type="button" @click=${() => setAllRunning(true)}>Start All</button>
-        <button class="btn" type="button" @click=${() => setAllRunning(false)}>Stop All</button>
+        ${list.length > 1
+          ? html`
+              <button class="btn btn-success" type="button" @click=${() => setAllRunning(true)}>Start All</button>
+              <button class="btn" type="button" @click=${() => setAllRunning(false)}>Stop All</button>
+            `
+          : nothing}
       </header>
 
       <div class="sim-tabs" role="tablist" aria-label="Simulated database targets">
@@ -244,6 +248,13 @@ export class LoadsimApp extends SignalWatcher(LitElement) {
 
       <main class="sim-main">
         ${err ? html`<div class="card badge-critical" role="alert">${err}</div>` : nothing}
+        ${list.length > 0 && list.every((item) => !item.configured)
+          ? html`
+              <div class="card badge-warning" role="status">
+                No target DSNs configured. Pass <code>LOADSIM_PG_DSN</code> and/or <code>LOADSIM_MSSQL_DSN</code> to enable simulation targets.
+              </div>
+            `
+          : nothing}
         ${!t || !draft
           ? html`<div class="card"><p class="muted">Connecting to load simulator API…</p></div>`
           : html`

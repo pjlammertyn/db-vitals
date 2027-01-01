@@ -133,3 +133,65 @@ func TestHTTPAPIStateAndValidation(t *testing.T) {
 		t.Fatalf("expected 404 for unknown target, got %d", nfRec.Code)
 	}
 }
+
+func TestControllerSingleEngineSelection(t *testing.T) {
+	// PostgreSQL only: hides mssql and returns 404 for /api/targets/mssql/*.
+	pgCtx, pgCancel := context.WithCancel(context.Background())
+	pgCtrl := newController(pgCtx, "postgres://sim:pass@127.0.0.1:1/pagila?sslmode=disable&connect_timeout=1", "", false)
+	pgHandler := newLoadsimHandler(pgCtrl, "")
+	rec := httptest.NewRecorder()
+	pgHandler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+	var pgState StatePayload
+	if err := json.Unmarshal(rec.Body.Bytes(), &pgState); err != nil {
+		pgCancel()
+		pgCtrl.close()
+		t.Fatal(err)
+	}
+	if len(pgState.Targets) != 1 || pgState.Targets[0].ID != "postgres" {
+		pgCancel()
+		pgCtrl.close()
+		t.Fatalf("expected only postgres target, got %+v", pgState.Targets)
+	}
+	msRec := httptest.NewRecorder()
+	pgHandler.ServeHTTP(msRec, httptest.NewRequest(http.MethodPost, "/api/targets/mssql/start", nil))
+	pgCancel()
+	pgCtrl.close()
+	if msRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for omitted mssql target, got %d", msRec.Code)
+	}
+
+	// SQL Server only: hides postgres and returns 404 for /api/targets/postgres/*.
+	msCtx, msCancel := context.WithCancel(context.Background())
+	msCtrl := newController(msCtx, "", "sqlserver://sim:pass@127.0.0.1:1?database=Northwind&connection+timeout=1", false)
+	msHandler := newLoadsimHandler(msCtrl, "")
+	rec = httptest.NewRecorder()
+	msHandler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+	var msState StatePayload
+	if err := json.Unmarshal(rec.Body.Bytes(), &msState); err != nil {
+		msCancel()
+		msCtrl.close()
+		t.Fatal(err)
+	}
+	if len(msState.Targets) != 1 || msState.Targets[0].ID != "mssql" {
+		msCancel()
+		msCtrl.close()
+		t.Fatalf("expected only mssql target, got %+v", msState.Targets)
+	}
+	pgRec := httptest.NewRecorder()
+	msHandler.ServeHTTP(pgRec, httptest.NewRequest(http.MethodPost, "/api/targets/postgres/start", nil))
+	msCancel()
+	msCtrl.close()
+	if pgRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for omitted postgres target, got %d", pgRec.Code)
+	}
+
+	// Dual mode: registers both targets.
+	bothCtx, bothCancel := context.WithCancel(context.Background())
+	bothCtrl := newController(bothCtx, "postgres://sim:pass@127.0.0.1:1/pagila?sslmode=disable&connect_timeout=1", "sqlserver://sim:pass@127.0.0.1:1?database=Northwind&connection+timeout=1", false)
+	st := bothCtrl.state()
+	bothCancel()
+	bothCtrl.close()
+	if len(st.Targets) != 2 || st.Targets[0].ID != "postgres" || st.Targets[1].ID != "mssql" {
+		t.Fatalf("expected both targets in dual mode, got %+v", st.Targets)
+	}
+}
